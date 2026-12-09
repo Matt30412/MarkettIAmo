@@ -1,0 +1,11 @@
+﻿# Sistema
+.DS_Store
+Thumbs.db
+
+# Segreti e configurazioni locali
+.env
+.env*.local
+.claude/settings.local.json
+
+# Dipendenze
+node_modules/
