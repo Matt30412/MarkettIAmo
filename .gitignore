@@ -9,3 +9,9 @@ Thumbs.db
 
 # Dipendenze
 node_modules/
+
+# Python
+__pycache__/
+*.egg-info/
+.venv/
+.pytest_cache/

@@ -1,0 +1,38 @@
+from datetime import date
+from decimal import Decimal
+
+from pipeline.controlli import da_rivedere, esegui_controlli
+from pipeline.modelli import RigaLetta
+
+
+def riga(**kw):
+    base = dict(nome="Spaghetti n.5", marca="Barilla", formato="500 g", prezzo=Decimal("0.89"))
+    return RigaLetta(**(base | kw))
+
+
+def test_riga_corretta_passa():
+    r = riga(prezzo_prima=Decimal("1.29"), prezzo_unitario=Decimal("1.78"))
+    esiti = esegui_controlli(r, date(2026, 12, 5), date(2026, 12, 15))
+    assert esiti["prezzo_unitario_coerente"] is True
+    assert esiti["sconto_plausibile"] is True
+    assert not da_rivedere(esiti)
+
+
+def test_prezzo_unitario_incoerente_va_in_revisione():
+    esiti = esegui_controlli(riga(prezzo_unitario=Decimal("3.50")))
+    assert esiti["prezzo_unitario_coerente"] is False
+    assert da_rivedere(esiti)
+
+
+def test_prezzi_invertiti_o_sconto_assurdo():
+    assert esegui_controlli(riga(prezzo_prima=Decimal("0.50")))["sconto_plausibile"] is False
+    assert esegui_controlli(riga(prezzo_prima=Decimal("9.90")))["sconto_plausibile"] is False
+
+
+def test_date_fuori_dal_volantino():
+    r = riga(valido_dal=date(2025, 12, 5), valido_al=date(2025, 12, 15))
+    assert esegui_controlli(r, date(2026, 12, 5), date(2026, 12, 15))["date_nel_volantino"] is False
+
+
+def test_riga_incerta_va_in_revisione():
+    assert da_rivedere(esegui_controlli(riga(incerto=True)))
