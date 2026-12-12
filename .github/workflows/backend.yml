@@ -6,6 +6,10 @@ on:
   pull_request:
     paths: ["pipeline/**", "supabase/**", ".github/workflows/backend.yml"]
 
+# Il token del workflow può solo leggere il repository.
+permissions:
+  contents: read
+
 jobs:
   pipeline:
     runs-on: ubuntu-latest

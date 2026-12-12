@@ -416,6 +416,9 @@ Con i file statici la lettura non tocca più il database: 150 richieste/s divent
 - Bucket dello Storage privati: i PDF e le pagine non sono mai serviti all'app (vincolo legale sulle immagini).
 - Accesso anonimo al primo avvio, collegabile più tardi a email/Apple/Google. "Elimina i miei dati" cancella utente, lista e segnalazioni.
 - Posizione: mai salvata; arrotondata nelle richieste.
+- Database: estensioni nello schema `extensions`; nessuna funzione eseguibile per default (permessi dati uno per uno); le segnalazioni e le accettazioni del disclaimer prendono data e stato dal server anche se inserite direttamente via API; tetto di 500 voci per lista; ogni modifica alle offerte pubblicate finisce in `registro_offerte` (solo admin).
+- Pipeline: scarica solo in https dai domini ufficiali della catena (`Connettore.domini`), controlla dominio e robots.txt a ogni redirect, max 50 MB, solo file che iniziano con `%PDF-`. robots.txt in errore 5xx = non si legge (RFC 9309).
+- CI con token in sola lettura; Dependabot per pip, npm e GitHub Actions.
 - v0.3, carte fedeltà: foto in un bucket privato per utente, numeri della carta cifrati, cancellabili.
 
 ---
