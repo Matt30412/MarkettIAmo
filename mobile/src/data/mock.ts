@@ -1,12 +1,33 @@
 /**
  * DATI DI ESEMPIO. Prezzi e negozi sono inventati per la bozza: non vengono da
  * volantini reali. Le date sono calcolate sulla settimana corrente, così la bozza
- * mostra sempre offerte "valide".
+ * mostra sempre offerte "valide" quando le variabili Supabase non sono configurate.
  */
-import type { Catena, Gruppo, Negozio, Offerta, Prodotto, VoceLista } from './types';
+import type {
+  Catena,
+  DatiCatalogo,
+  Disclaimer,
+  Gruppo,
+  Negozio,
+  Offerta,
+  OrigineOfferta,
+  Prodotto,
+  VoceLista,
+} from './types';
 
 /** Posizione simulata dell'utente: Vomero, piazza Vanvitelli. */
 export const POSIZIONE_UTENTE = { nome: 'Vomero, Napoli', lat: 40.8437, lng: 14.2297 };
+
+export const DISCLAIMER_DEMO: Disclaimer = {
+  versione: 1,
+  testo:
+    'I prezzi e le offerte mostrati sono letti automaticamente dai volantini pubblicati dai supermercati ' +
+    'e possono contenere errori, essere incompleti o non più aggiornati. Fa fede esclusivamente il ' +
+    'volantino ufficiale (raggiungibile dal link "Fonte ufficiale" di ogni offerta) o il prezzo esposto in negozio. ' +
+    'SuperMarkettiamo non è affiliato alle catene citate e non si assume alcuna responsabilità per ' +
+    'informazioni errate, incomplete o non aggiornate, né per decisioni prese sulla base di esse. ' +
+    'Se trovi un errore usa "Segnala errore": lo verificheremo.',
+};
 
 export const CATENE: Catena[] = [
   { id: 'conad', nome: 'Conad' },
@@ -18,13 +39,27 @@ export const CATENE: Catena[] = [
 ];
 
 export const NEGOZI: Negozio[] = [
-  { id: 'conad-vomero', catenaId: 'conad', zona: 'Vomero', lat: 40.8466, lng: 14.2266 },
-  { id: 'conad-chiaia', catenaId: 'conad', zona: 'Chiaia', lat: 40.8355, lng: 14.2395 },
-  { id: 'carrefour-arenella', catenaId: 'carrefour', zona: 'Arenella', lat: 40.8529, lng: 14.2228 },
-  { id: 'lidl-fuorigrotta', catenaId: 'lidl', zona: 'Fuorigrotta', lat: 40.8227, lng: 14.1935 },
-  { id: 'eurospin-soccavo', catenaId: 'eurospin', zona: 'Soccavo', lat: 40.8399, lng: 14.1924 },
-  { id: 'md-arenella', catenaId: 'md', zona: 'Arenella', lat: 40.8569, lng: 14.2186 },
-  { id: 'deco-chiaia', catenaId: 'deco', zona: 'Chiaia', lat: 40.834, lng: 14.2338 },
+  { id: 'conad-vomero', catenaId: 'conad', nome: 'Conad City Vomero', zona: 'Vomero', lat: 40.8466, lng: 14.2266 },
+  { id: 'conad-chiaia', catenaId: 'conad', nome: 'Conad Chiaia', zona: 'Chiaia', lat: 40.8355, lng: 14.2395 },
+  {
+    id: 'carrefour-arenella',
+    catenaId: 'carrefour',
+    nome: 'Carrefour Market Arenella',
+    zona: 'Arenella',
+    lat: 40.8529,
+    lng: 14.2228,
+  },
+  { id: 'lidl-fuorigrotta', catenaId: 'lidl', nome: 'Lidl Fuorigrotta', zona: 'Fuorigrotta', lat: 40.8227, lng: 14.1935 },
+  {
+    id: 'eurospin-soccavo',
+    catenaId: 'eurospin',
+    nome: 'Eurospin Soccavo',
+    zona: 'Soccavo',
+    lat: 40.8399,
+    lng: 14.1924,
+  },
+  { id: 'md-arenella', catenaId: 'md', nome: 'MD Arenella', zona: 'Arenella', lat: 40.8569, lng: 14.2186 },
+  { id: 'deco-chiaia', catenaId: 'deco', nome: 'Decò Market Chiaia', zona: 'Chiaia', lat: 40.834, lng: 14.2338 },
 ];
 
 export const GRUPPI: Gruppo[] = [
@@ -87,71 +122,127 @@ const VOLANTINI: Record<string, [number, number]> = {
   deco: [0, 11],
 };
 
-/** [prodotto, catena, prezzo, prezzo barrato, solo con carta] */
-type RigaVolantino = [string, string, number, number | undefined, boolean?];
+const URL_FONTI_CATENA: Record<string, string> = {
+  conad: 'https://spesaonline.conad.it/',
+  carrefour: 'https://www.carrefour.it/volantini.html',
+  lidl: 'https://www.lidl.it/q/search',
+  eurospin: 'https://www.eurospin.it/volantino/',
+  md: 'https://www.mdspa.it/',
+  deco: 'https://supermercatideco.it/',
+};
 
-const RIGHE: RigaVolantino[] = [
-  ['barilla-spaghetti', 'conad', 0.89, 1.29, true],
-  ['barilla-spaghetti', 'carrefour', 0.95, 1.35],
-  ['barilla-spaghetti', 'deco', 0.85, 1.29, true],
-  ['barilla-spaghetti', 'md', 0.99, 1.29],
-  ['dececco-penne', 'carrefour', 1.19, 1.79],
-  ['dececco-penne', 'conad', 1.25, 1.75],
-  ['garofalo-spaghetti', 'deco', 1.09, 1.65],
-  ['garofalo-spaghetti', 'eurospin', 1.15, 1.59],
-  ['mutti-passata', 'conad', 0.99, 1.55],
-  ['mutti-passata', 'lidl', 1.05, 1.45],
-  ['mutti-passata', 'md', 1.09, 1.49],
-  ['cirio-passata', 'eurospin', 0.79, 1.19],
-  ['cirio-passata', 'carrefour', 0.89, 1.35, true],
-  ['granarolo-latte', 'conad', 1.29, 1.85],
-  ['granarolo-latte', 'deco', 1.35, 1.79],
-  ['parmalat-latte', 'lidl', 0.99, 1.39],
-  ['parmalat-latte', 'md', 0.95, 1.29],
-  ['parmalat-latte', 'eurospin', 0.99, 1.35],
-  ['carapelli-olio', 'carrefour', 6.99, 9.99, true],
-  ['carapelli-olio', 'md', 7.49, 9.49],
-  ['monini-olio', 'conad', 7.9, 10.9],
-  ['monini-olio', 'deco', 7.49, 10.49, true],
-  ['lavazza-caffe', 'conad', 2.89, 3.99, true],
-  ['lavazza-caffe', 'lidl', 2.99, 3.79],
-  ['lavazza-caffe', 'carrefour', 2.79, 3.89],
-  ['kimbo-caffe', 'deco', 2.49, 3.49],
-  ['kimbo-caffe', 'md', 2.59, 3.39],
-  ['kimbo-caffe', 'eurospin', 2.69, undefined],
-  ['kimbo-caffe-grani', 'carrefour', 11.9, 16.9],
-  ['riomare-tonno', 'carrefour', 2.99, 4.29],
-  ['riomare-tonno', 'conad', 3.19, 4.39],
-  ['asdomar-tonno', 'lidl', 3.29, 4.19],
-  ['asdomar-tonno', 'deco', 3.39, 4.49],
-  ['santalucia-mozzarella', 'md', 0.89, 1.25],
-  ['santalucia-mozzarella', 'eurospin', 0.95, undefined],
-  ['aia-uova', 'carrefour', 1.79, 2.39],
-  ['aia-uova', 'lidl', 1.69, 2.19],
-  ['mulinobianco-macine', 'conad', 1.59, 2.49, true],
-  ['mulinobianco-macine', 'md', 1.69, 2.29],
-  ['mulinobianco-macine', 'deco', 1.65, 2.39],
-  ['lete-acqua', 'deco', 2.49, 3.59],
-  ['lete-acqua', 'carrefour', 2.69, 3.49],
-  ['ferrarelle-acqua', 'conad', 2.79, 3.79],
-  ['ferrarelle-acqua', 'eurospin', 2.99, 3.69],
+function urlFonteDemo(catenaId: string, prodottoObj?: Prodotto): string {
+  const query = prodottoObj ? `${prodottoObj.marca} ${prodottoObj.nome}`.trim() : '';
+  if (catenaId === 'lidl' && query) {
+    return `https://www.lidl.it/q/search?q=${encodeURIComponent(query)}`;
+  }
+  if (catenaId === 'eurospin' && query) {
+    return `https://www.eurospin.it/?s=${encodeURIComponent(query)}`;
+  }
+  return URL_FONTI_CATENA[catenaId] ?? 'https://supermarkettiamo.example.it';
+}
+
+/** [prodotto, catena, prezzo, prezzo barrato, solo con carta, origine, negozioId, pagina] */
+type RigaVolantino = [
+  string,
+  string,
+  number,
+  number | undefined,
+  boolean?,
+  OrigineOfferta?,
+  string?,
+  number?,
 ];
 
-export const OFFERTE: Offerta[] = RIGHE.map(([prodottoId, catenaId, prezzo, prezzoPrima, soloConCarta]) => {
-  const [dal, al] = VOLANTINI[catenaId];
-  const catena = CATENE.find((c) => c.id === catenaId);
-  return {
-    id: `${catenaId}-${prodottoId}`,
-    prodottoId,
-    catenaId,
-    prezzo,
-    prezzoPrima,
-    soloConCarta: soloConCarta ?? false,
-    validaDal: giorno(dal),
-    validaAl: giorno(al),
-    fonte: `Volantino ${catena?.nome ?? catenaId} – zona Napoli`,
-  };
-});
+const RIGHE: RigaVolantino[] = [
+  ['barilla-spaghetti', 'conad', 0.89, 1.29, true, 'volantino', undefined, 2],
+  ['barilla-spaghetti', 'carrefour', 0.95, 1.35, false, 'volantino', undefined, 4],
+  ['barilla-spaghetti', 'deco', 0.85, 1.29, true, 'partner_api', 'deco-chiaia'],
+  ['barilla-spaghetti', 'md', 0.99, 1.29, false, 'volantino', undefined, 3],
+  ['dececco-penne', 'carrefour', 1.19, 1.79, false, 'volantino', undefined, 4],
+  ['dececco-penne', 'conad', 1.25, 1.75, false, 'volantino', undefined, 2],
+  ['garofalo-spaghetti', 'deco', 1.09, 1.65, false, 'volantino', undefined, 5],
+  ['garofalo-spaghetti', 'eurospin', 1.15, 1.59, false, 'volantino', undefined, 2],
+  ['mutti-passata', 'conad', 0.99, 1.55, false, 'partner_api', 'conad-vomero'],
+  ['mutti-passata', 'lidl', 1.05, 1.45, false, 'volantino', undefined, 6],
+  ['mutti-passata', 'md', 1.09, 1.49, false, 'volantino', undefined, 4],
+  ['cirio-passata', 'eurospin', 0.79, 1.19, false, 'volantino', undefined, 3],
+  ['cirio-passata', 'carrefour', 0.89, 1.35, true, 'volantino', undefined, 5],
+  ['granarolo-latte', 'conad', 1.29, 1.85, false, 'volantino', undefined, 7],
+  ['granarolo-latte', 'deco', 1.35, 1.79, false, 'volantino', undefined, 6],
+  ['parmalat-latte', 'lidl', 0.99, 1.39, false, 'volantino', undefined, 8],
+  ['parmalat-latte', 'md', 0.95, 1.29, false, 'volantino', undefined, 5],
+  ['parmalat-latte', 'eurospin', 0.99, 1.35, false, 'volantino', undefined, 4],
+  ['carapelli-olio', 'carrefour', 6.99, 9.99, true, 'volantino', undefined, 6],
+  ['carapelli-olio', 'md', 7.49, 9.49, false, 'volantino', undefined, 6],
+  ['monini-olio', 'conad', 7.9, 10.9, false, 'volantino', undefined, 8],
+  ['monini-olio', 'deco', 7.49, 10.49, true, 'volantino', undefined, 7],
+  ['lavazza-caffe', 'conad', 2.89, 3.99, true, 'volantino', undefined, 9],
+  ['lavazza-caffe', 'lidl', 2.99, 3.79, false, 'volantino', undefined, 7],
+  ['lavazza-caffe', 'carrefour', 2.79, 3.89, false, 'volantino', undefined, 8],
+  ['kimbo-caffe', 'deco', 2.49, 3.49, false, 'volantino', undefined, 9],
+  ['kimbo-caffe', 'md', 2.59, 3.39, false, 'volantino', undefined, 7],
+  ['kimbo-caffe', 'eurospin', 2.69, undefined, false, 'volantino', undefined, 5],
+  ['kimbo-caffe-grani', 'carrefour', 11.9, 16.9, false, 'volantino', undefined, 8],
+  ['riomare-tonno', 'carrefour', 2.99, 4.29, false, 'volantino', undefined, 10],
+  ['riomare-tonno', 'conad', 3.19, 4.39, false, 'volantino', undefined, 10],
+  ['asdomar-tonno', 'lidl', 3.29, 4.19, false, 'volantino', undefined, 9],
+  ['asdomar-tonno', 'deco', 3.39, 4.49, false, 'volantino', undefined, 10],
+  ['santalucia-mozzarella', 'md', 0.89, 1.25, false, 'volantino', undefined, 9],
+  ['santalucia-mozzarella', 'eurospin', 0.95, undefined, false, 'volantino', undefined, 6],
+  ['aia-uova', 'carrefour', 1.79, 2.39, false, 'volantino', undefined, 11],
+  ['aia-uova', 'lidl', 1.69, 2.19, false, 'volantino', undefined, 10],
+  ['mulinobianco-macine', 'conad', 1.59, 2.49, true, 'volantino', undefined, 12],
+  ['mulinobianco-macine', 'md', 1.69, 2.29, false, 'volantino', undefined, 10],
+  ['mulinobianco-macine', 'deco', 1.65, 2.39, false, 'volantino', undefined, 11],
+  ['lete-acqua', 'deco', 2.49, 3.59, false, 'volantino', undefined, 12],
+  ['lete-acqua', 'carrefour', 2.69, 3.49, false, 'volantino', undefined, 12],
+  ['ferrarelle-acqua', 'conad', 2.79, 3.79, false, 'volantino', undefined, 13],
+  ['ferrarelle-acqua', 'eurospin', 2.99, 3.69, false, 'volantino', undefined, 8],
+];
+
+export const OFFERTE: Offerta[] = RIGHE.map(
+  ([prodottoId, catenaId, prezzo, prezzoPrima, soloConCarta, origine = 'volantino', negozioId, paginaVolantino]) => {
+    const [dal, al] = VOLANTINI[catenaId];
+    const catena = CATENE.find((c) => c.id === catenaId);
+    const negozio = negozioId ? NEGOZI.find((n) => n.id === negozioId) : undefined;
+    const prod = PRODOTTI.find((p) => p.id === prodottoId);
+    const urlFonte = urlFonteDemo(catenaId, prod);
+    const fonte =
+      origine === 'partner_api' && negozio
+        ? `Prezzo diretto · ${negozio.nome ?? catena?.nome ?? catenaId}`
+        : `Volantino ${catena?.nome ?? catenaId} – zona Napoli`;
+
+    return {
+      id: `${catenaId}-${prodottoId}`,
+      prodottoId,
+      catenaId,
+      negozioId: negozioId ?? null,
+      origine,
+      prezzo,
+      prezzoPrima,
+      soloConCarta: soloConCarta ?? false,
+      condizioni: origine === 'partner_api' ? 'Valido nel punto vendita selezionato' : null,
+      validaDal: giorno(dal),
+      validaAl: giorno(al),
+      fonte,
+      urlFonte,
+      paginaVolantino: paginaVolantino ?? null,
+    };
+  },
+);
+
+export const DATI_DEMO: DatiCatalogo = {
+  versione: 0,
+  generatoIl: new Date().toISOString(),
+  posizione: POSIZIONE_UTENTE,
+  disclaimer: DISCLAIMER_DEMO,
+  catene: CATENE,
+  negozi: NEGOZI,
+  gruppi: GRUPPI,
+  prodotti: PRODOTTI,
+  offerte: OFFERTE,
+};
 
 /** Lista abituale di partenza, per vedere subito il confronto nella bozza. */
 export const LISTA_INIZIALE: VoceLista[] = [

@@ -1,29 +1,26 @@
 /**
- * Accesso ai dati del catalogo. Oggi legge i dati di esempio in memoria;
- * quando ci sarà Supabase, queste funzioni diventeranno le query al database.
+ * Funzioni pure di interrogazione sul catalogo della zona (`DatiCatalogo`).
+ * Funzionano allo stesso modo sui dati live di Supabase, sulla cache locale e sul fallback demo.
  */
-import { CATENE, GRUPPI, NEGOZI, OFFERTE, POSIZIONE_UTENTE, PRODOTTI } from '@/data/mock';
-import type { Catena, Gruppo, Negozio, Offerta, Prodotto } from '@/data/types';
+import type { Catena, DatiCatalogo, Gruppo, Negozio, Offerta, Prodotto } from '@/data/types';
 import { inizioGiorno } from '@/lib/formato';
 
-export function catena(id: string): Catena {
-  const c = CATENE.find((x) => x.id === id);
-  if (!c) throw new Error(`Catena sconosciuta: ${id}`);
-  return c;
+export type NegozioVicino = Negozio & { distanzaKm: number };
+
+export function catena(dati: DatiCatalogo, id: string): Catena | undefined {
+  return dati.catene.find((x) => x.id === id);
 }
 
-export function prodotto(id: string): Prodotto | undefined {
-  return PRODOTTI.find((p) => p.id === id);
+export function prodotto(dati: DatiCatalogo, id: string): Prodotto | undefined {
+  return dati.prodotti.find((p) => p.id === id);
 }
 
-export function gruppo(id: string): Gruppo {
-  const g = GRUPPI.find((x) => x.id === id);
-  if (!g) throw new Error(`Gruppo sconosciuto: ${id}`);
-  return g;
+export function gruppo(dati: DatiCatalogo, id: string): Gruppo | undefined {
+  return dati.gruppi.find((x) => x.id === id);
 }
 
-export function prodottiDelGruppo(gruppoId: string): Prodotto[] {
-  return PRODOTTI.filter((p) => p.gruppoId === gruppoId);
+export function prodottiDelGruppo(dati: DatiCatalogo, gruppoId: string): Prodotto[] {
+  return dati.prodotti.filter((p) => p.gruppoId === gruppoId);
 }
 
 /** Distanza in linea d'aria (formula dell'emisenoverso), in km. */
@@ -36,15 +33,44 @@ export function distanzaKm(a: { lat: number; lng: number }, b: { lat: number; ln
   return 2 * R * Math.asin(Math.sqrt(h));
 }
 
-export type NegozioVicino = Negozio & { distanzaKm: number };
+function conDistanza(dati: DatiCatalogo, n: Negozio): NegozioVicino {
+  return { ...n, distanzaKm: n.distanzaKm ?? distanzaKm(dati.posizione, n) };
+}
 
-/** Il negozio più vicino all'utente per ogni catena. */
-export function negozioPiuVicino(catenaId: string): NegozioVicino {
-  const candidati = NEGOZI.filter((n) => n.catenaId === catenaId)
-    .map((n) => ({ ...n, distanzaKm: distanzaKm(POSIZIONE_UTENTE, n) }))
-    .sort((a, b) => a.distanzaKm - b.distanzaKm);
-  if (candidati.length === 0) throw new Error(`Nessun negozio per ${catenaId}`);
+/** Verifica se un'offerta è valida per un determinato punto vendita. */
+export function offertaValidaPerNegozio(o: Offerta, n: Negozio): boolean {
+  if (o.negozioId != null) {
+    return o.negozioId === n.id;
+  }
+  if (o.catenaId !== n.catenaId) return false;
+  return o.zonaVolantinoId == null || n.zonaVolantinoId === o.zonaVolantinoId;
+}
+
+/** Il negozio più vicino all'utente per una catena (opzionalmente filtrato per zona volantino). */
+export function negozioPiuVicino(
+  dati: DatiCatalogo,
+  catenaId: string,
+  zonaVolantinoId?: number | null,
+): NegozioVicino | undefined {
+  const dellaCatena = dati.negozi.filter((n) => n.catenaId === catenaId);
+  const compatibili =
+    zonaVolantinoId != null ? dellaCatena.filter((n) => n.zonaVolantinoId === zonaVolantinoId) : dellaCatena;
+  const pool = compatibili.length > 0 ? compatibili : dellaCatena;
+  const candidati = pool.map((n) => conDistanza(dati, n)).sort((a, b) => a.distanzaKm - b.distanzaKm);
   return candidati[0];
+}
+
+/**
+ * Restituisce il punto vendita associato all'offerta:
+ * - se `o.negozioId != null` (es. offerta diretta `partner_api`), restituisce esattamente quel negozio;
+ * - altrimenti il negozio più vicino della catena/zona volantino.
+ */
+export function negozioPerOfferta(dati: DatiCatalogo, o: Offerta): NegozioVicino | undefined {
+  if (o.negozioId != null) {
+    const diretto = dati.negozi.find((n) => n.id === o.negozioId);
+    if (diretto) return conDistanza(dati, diretto);
+  }
+  return negozioPiuVicino(dati, o.catenaId, o.zonaVolantinoId);
 }
 
 /** Un'offerta è "di questa settimana" se non è ancora scaduta. */
@@ -52,29 +78,30 @@ export function attiva(o: Offerta, oggi = new Date()): boolean {
   return o.validaAl >= inizioGiorno(oggi);
 }
 
-export function offerteAttive(): Offerta[] {
-  return OFFERTE.filter((o) => attiva(o));
+export function offerteAttive(dati: DatiCatalogo, oggi = new Date()): Offerta[] {
+  return dati.offerte.filter((o) => attiva(o, oggi));
 }
 
-export function offerteDelProdotto(prodottoId: string): Offerta[] {
-  return offerteAttive()
+export function offerteDelProdotto(dati: DatiCatalogo, prodottoId: string, oggi = new Date()): Offerta[] {
+  return offerteAttive(dati, oggi)
     .filter((o) => o.prodottoId === prodottoId)
     .sort((a, b) => a.prezzo - b.prezzo);
 }
 
 /** Prezzo al kg/litro/pezzo di un'offerta. */
-export function prezzoPerUnita(o: Offerta): number {
-  const p = prodotto(o.prodottoId);
+export function prezzoPerUnita(dati: DatiCatalogo, o: Offerta): number {
+  const p = prodotto(dati, o.prodottoId);
   return p ? o.prezzo / p.quantita : o.prezzo;
 }
 
 /** Ricerca semplice su nome, marca e gruppo, senza accenti e maiuscole. */
-export function cerca(testo: string): Prodotto[] {
+export function cerca(dati: DatiCatalogo, testo: string): Prodotto[] {
   const q = normalizza(testo);
   if (!q) return [];
   const parole = q.split(/\s+/);
-  return PRODOTTI.filter((p) => {
-    const campo = normalizza(`${p.nome} ${p.marca} ${gruppo(p.gruppoId).nome}`);
+  return dati.prodotti.filter((p) => {
+    const nomeGruppo = gruppo(dati, p.gruppoId)?.nome ?? '';
+    const campo = normalizza(`${p.nome} ${p.marca} ${nomeGruppo}`);
     return parole.every((w) => campo.includes(w));
   });
 }
@@ -83,6 +110,6 @@ function normalizza(s: string): string {
   return s
     .toLowerCase()
     .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
+    .replace(/[\u0300-\u036f]/g, '')
     .trim();
 }

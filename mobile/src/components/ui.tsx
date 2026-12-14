@@ -5,6 +5,7 @@ import { SymbolView } from 'expo-symbols';
 import type { AndroidSymbol } from 'expo-symbols';
 import type { ReactNode } from 'react';
 import {
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -19,8 +20,9 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { SFSymbol } from 'sf-symbols-typescript';
 
-import { BottomTabInset, MaxContentWidth, Radius, Spacing, type ThemeColor } from '@/constants/theme';
+import { BottomTabInset, Fonts, MaxContentWidth, Radius, Spacing, type ThemeColor } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { useTema } from '@/state/tema';
 
 /* ---------- Testo ---------- */
 
@@ -33,18 +35,18 @@ export function Testo({
   ...rest
 }: TextProps & { variante?: Variante; colore?: ThemeColor }) {
   const t = useTheme();
-  return <Text style={[{ color: t[colore] }, stiliTesto[variante], style]} {...rest} />;
+  return <Text style={[{ color: t[colore], fontFamily: Fonts?.sans }, stiliTesto[variante], style]} {...rest} />;
 }
 
 const stiliTesto = StyleSheet.create({
-  titolo: { fontSize: 30, lineHeight: 36, fontWeight: 800, letterSpacing: -0.5 },
-  sottotitolo: { fontSize: 19, lineHeight: 25, fontWeight: 700 },
-  corpo: { fontSize: 16, lineHeight: 22, fontWeight: 400 },
-  corpoForte: { fontSize: 16, lineHeight: 22, fontWeight: 600 },
-  piccolo: { fontSize: 13, lineHeight: 18, fontWeight: 400 },
-  piccoloForte: { fontSize: 13, lineHeight: 18, fontWeight: 600 },
-  prezzo: { fontSize: 18, lineHeight: 22, fontWeight: 800, fontVariant: ['tabular-nums'] },
-  prezzoGrande: { fontSize: 34, lineHeight: 40, fontWeight: 800, fontVariant: ['tabular-nums'], letterSpacing: -0.5 },
+  titolo: { fontSize: 28, lineHeight: 33, fontWeight: '800', letterSpacing: -0.6 },
+  sottotitolo: { fontSize: 18, lineHeight: 24, fontWeight: '800', letterSpacing: -0.2 },
+  corpo: { fontSize: 15, lineHeight: 21, fontWeight: '500' },
+  corpoForte: { fontSize: 15, lineHeight: 21, fontWeight: '700' },
+  piccolo: { fontSize: 13, lineHeight: 18, fontWeight: '500' },
+  piccoloForte: { fontSize: 13, lineHeight: 18, fontWeight: '700' },
+  prezzo: { fontSize: 20, lineHeight: 24, fontWeight: '800', fontVariant: ['tabular-nums'], letterSpacing: -0.4 },
+  prezzoGrande: { fontSize: 32, lineHeight: 38, fontWeight: '800', fontVariant: ['tabular-nums'], letterSpacing: -0.7 },
 });
 
 /* ---------- Icone (SF Symbols su iOS, Material su Android e web) ---------- */
@@ -92,6 +94,18 @@ export function Schermata({
 
 /* ---------- Card ---------- */
 
+const OMBRA_LEGGERA = Platform.select<ViewStyle>({
+  web: { boxShadow: '0 2px 10px rgba(23, 22, 20, 0.045)' },
+  ios: {
+    shadowColor: '#171614',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+  },
+  android: { elevation: 1 },
+  default: {},
+});
+
 export function Card({
   children,
   style,
@@ -104,7 +118,13 @@ export function Card({
   tono?: ThemeColor;
 }) {
   const t = useTheme();
-  const base = [stili.card, { backgroundColor: t[tono], borderColor: t.border }, style];
+  const { schema } = useTema();
+  const base = [
+    stili.card,
+    { backgroundColor: t[tono], borderColor: t.border },
+    schema === 'light' && tono === 'surface' && OMBRA_LEGGERA,
+    style,
+  ];
   if (!onPress) return <View style={base}>{children}</View>;
   return (
     <Pressable onPress={onPress} style={({ pressed }) => [base, pressed && stili.premuto]}>
@@ -113,19 +133,26 @@ export function Card({
   );
 }
 
-/* ---------- Badge (sconto, carta, sponsor...) ---------- */
+/* ---------- Badge (sconto, carta, sticker, diretto...) ---------- */
 
-export function Badge({ testo, tipo }: { testo: string; tipo: 'sconto' | 'carta' | 'neutro' | 'risparmio' }) {
+export type TipoBadge = 'sconto' | 'sticker' | 'carta' | 'neutro' | 'risparmio' | 'diretto';
+
+export function Badge({ testo, tipo }: { testo: string; tipo: TipoBadge }) {
   const t = useTheme();
-  const colori = {
+  const colori: Record<TipoBadge, [string, string]> = {
     sconto: [t.offerSoft, t.offer],
+    sticker: [t.sticker, t.onSticker],
     carta: [t.cardSoft, t.card],
     neutro: [t.surfaceMuted, t.textSecondary],
     risparmio: [t.accentSoft, t.accent],
-  }[tipo];
+    diretto: [t.accentSoft, t.accent],
+  };
+  const [sfondo, testoColore] = colori[tipo];
   return (
-    <View style={[stili.badge, { backgroundColor: colori[0] }]}>
-      <Text style={[stili.badgeTesto, { color: colori[1] }]}>{testo}</Text>
+    <View style={[stili.badge, tipo === 'sticker' && stili.badgeSticker, { backgroundColor: sfondo }]}>
+      <Text style={[stili.badgeTesto, { color: testoColore, fontFamily: Fonts?.sans }, tipo === 'sticker' && { fontWeight: '800' }]}>
+        {testo}
+      </Text>
     </View>
   );
 }
@@ -144,7 +171,7 @@ export function Chip({ testo, attivo, onPress }: { testo: string; attivo: boolea
         { backgroundColor: attivo ? t.text : t.surface, borderColor: attivo ? t.text : t.border },
         pressed && stili.premuto,
       ]}>
-      <Text style={[stili.chipTesto, { color: attivo ? t.background : t.text }]}>{testo}</Text>
+      <Text style={[stili.chipTesto, { color: attivo ? t.background : t.text, fontFamily: Fonts?.sans }]}>{testo}</Text>
     </Pressable>
   );
 }
@@ -172,11 +199,11 @@ export function Bottone({
         stili.bottone,
         primario
           ? { backgroundColor: t.accent }
-          : { backgroundColor: t.surface, borderColor: t.border, borderWidth: StyleSheet.hairlineWidth },
+          : { backgroundColor: t.surface, borderColor: t.border, borderWidth: 1 },
         pressed && stili.premuto,
       ]}>
       {icona && <Icona {...icona} size={18} colore={primario ? 'onAccent' : 'text'} />}
-      <Text style={[stili.bottoneTesto, { color: primario ? t.onAccent : t.text }]}>{testo}</Text>
+      <Text style={[stili.bottoneTesto, { color: primario ? t.onAccent : t.text, fontFamily: Fonts?.sans }]}>{testo}</Text>
     </Pressable>
   );
 }
@@ -211,16 +238,15 @@ export function BottoneTondo({
   );
 }
 
-/* ---------- Avviso "solo prezzi in offerta" ---------- */
+/* ---------- Avviso legale discreto in fondo alla schermata ---------- */
 
 export function AvvisoDati({ testo }: { testo: string }) {
+  const t = useTheme();
   return (
-    <Card tono="surfaceMuted" style={stili.avviso}>
-      <Icona ios="info.circle" md="info" size={18} colore="textSecondary" />
-      <Testo variante="piccolo" colore="textSecondary" style={{ flex: 1 }}>
-        {testo}
-      </Testo>
-    </Card>
+    <View style={[stili.avvisoFooter, { borderTopColor: t.border }]}>
+      <Icona ios="info.circle" md="info" size={15} colore="textSecondary" />
+      <Text style={[stili.avvisoTesto, { color: t.textSecondary, fontFamily: Fonts?.sans }]}>{testo}</Text>
+    </View>
   );
 }
 
@@ -237,25 +263,30 @@ const stili = StyleSheet.create({
     alignSelf: 'center',
   },
   card: {
-    borderRadius: Radius.medium,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: Radius.large,
+    borderWidth: 1,
     padding: Spacing.three,
   },
-  premuto: { opacity: 0.6 },
+  premuto: { opacity: 0.72 },
   badge: {
     paddingHorizontal: Spacing.two,
-    paddingVertical: Spacing.half,
+    paddingVertical: 3,
     borderRadius: Radius.small,
     alignSelf: 'flex-start',
   },
-  badgeTesto: { fontSize: 12, lineHeight: 16, fontWeight: 700 },
-  chip: {
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two,
-    borderRadius: Radius.pill,
-    borderWidth: StyleSheet.hairlineWidth,
+  badgeSticker: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 7,
   },
-  chipTesto: { fontSize: 14, lineHeight: 18, fontWeight: 600 },
+  badgeTesto: { fontSize: 12, lineHeight: 15, fontWeight: '700' },
+  chip: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: Radius.pill,
+    borderWidth: 1,
+  },
+  chipTesto: { fontSize: 14, lineHeight: 18, fontWeight: '600' },
   bottone: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -265,7 +296,7 @@ const stili = StyleSheet.create({
     paddingHorizontal: Spacing.four,
     borderRadius: Radius.medium,
   },
-  bottoneTesto: { fontSize: 16, lineHeight: 20, fontWeight: 700 },
+  bottoneTesto: { fontSize: 15, lineHeight: 20, fontWeight: '700' },
   tondo: {
     width: 32,
     height: 32,
@@ -273,11 +304,19 @@ const stili = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  avviso: {
+  avvisoFooter: {
     flexDirection: 'row',
     gap: Spacing.two,
     alignItems: 'flex-start',
-    borderWidth: 0,
+    borderTopWidth: 1,
+    paddingTop: Spacing.three,
+    marginTop: Spacing.two,
+  },
+  avvisoTesto: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 17,
+    fontWeight: '500',
   },
   riga: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
 });

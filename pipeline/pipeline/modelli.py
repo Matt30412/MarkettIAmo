@@ -10,11 +10,13 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator, model_validator
 
 MotivoSegnalazione = Literal["prezzo", "prodotto", "date", "carta_fedelta", "non_trovato", "link_fonte", "altro"]
+OrigineOfferta = Literal["volantino", "partner_api", "manuale"]
+StatoRigaEstratta = Literal["da_controllare", "da_rivedere", "approvata", "scartata"]
 
 
 def _solo_https(url: HttpUrl) -> HttpUrl:
@@ -37,6 +39,17 @@ class VolantinoScoperto(BaseModel):
     _https = field_validator("url_fonte")(_solo_https)
 
 
+class PaginaRenderizzata(BaseModel):
+    """Singola pagina di un volantino renderizzata in PNG + eventuale testo nativo PDF."""
+
+    numero: int = Field(ge=1)
+    png_bytes: bytes
+    hash_immagine: str = Field(min_length=64, max_length=64)
+    testo_pdf: str | None = None
+    larghezza: int | None = Field(default=None, ge=1)
+    altezza: int | None = Field(default=None, ge=1)
+
+
 class RigaLetta(BaseModel):
     """Una riga del volantino come la legge il modello (schema degli structured output)."""
 
@@ -47,10 +60,46 @@ class RigaLetta(BaseModel):
     prezzo_prima: Decimal | None = Field(default=None, gt=0)
     prezzo_unitario: Decimal | None = Field(default=None, gt=0)
     solo_con_carta: bool = False
+    condizioni: str | None = None
     valido_dal: date | None = None
     valido_al: date | None = None
     riquadro: list[int] | None = Field(default=None, min_length=4, max_length=4)
     incerto: bool = False
+    confidenza: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
+class RisultatoEstrazione(BaseModel):
+    """Output di un estrattore su una singola pagina del volantino."""
+
+    provider: str
+    modello: str
+    righe: list[RigaLetta] = Field(default_factory=list)
+    dati_grezzi: dict[str, Any] | list[Any] | str | None = None
+    latenza_ms: int | None = Field(default=None, ge=0)
+
+
+class EsitoVerificaIncrociata(BaseModel):
+    """Confronto tra modello primario e secondo modello verificatore su una riga."""
+
+    accordo_prezzo: bool
+    accordo_formato: bool
+    differenze: list[str] = Field(default_factory=list)
+    modello_verificatore: str
+    provider_verificatore: str | None = None
+    prezzo_verificatore: Decimal | None = None
+    formato_verificatore: str | None = None
+
+
+class RigaVerificata(BaseModel):
+    """Riga dopo i controlli automatici ed eventuale verifica incrociata, pronta per staging."""
+
+    riga: RigaLetta
+    provider: str
+    modello: str
+    controlli: dict[str, bool | None]
+    stato: Literal["da_controllare", "da_rivedere"]
+    confidenza: float | None = Field(default=None, ge=0.0, le=1.0)
+    verifica_secondaria: EsitoVerificaIncrociata | None = None
 
 
 class OffertaPubblica(BaseModel):
@@ -70,6 +119,8 @@ class OffertaPubblica(BaseModel):
     valida_al: date
     url_fonte: HttpUrl
     pagina_volantino: int | None = None
+    origine: OrigineOfferta = "volantino"
+    negozio_id: int | None = None
 
     _https = field_validator("url_fonte")(_solo_https)
 

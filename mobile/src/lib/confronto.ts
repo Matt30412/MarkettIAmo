@@ -1,21 +1,23 @@
 /**
  * "Dove conviene questa settimana la mia lista?"
  *
- * Per ogni catena prende il negozio più vicino e, per ogni voce della lista, l'offerta
- * migliore del volantino:
+ * Valuta le offerte valide per ciascun punto vendita vicino (sia offerte di catena/zona
+ * sia offerte dirette `partner_api` legate al singolo `negozioId`) e, per ogni voce della lista,
+ * sceglie l'offerta migliore:
  * - voce "prodotto": l'offerta su quell'articolo esatto;
  * - voce "gruppo" (va bene qualsiasi marca): l'offerta con il prezzo al kg/litro più basso.
  *
- * Limite importante (vedi documento di prodotto): conosciamo solo i prezzi in offerta,
- * non quelli di scaffale. Per questo le catene si ordinano per euro risparmiati sui
- * prodotti in offerta, e per ognuna si mostra quanti prodotti della lista copre.
+ * Limite importante: conosciamo solo i prezzi in offerta, non quelli normali di scaffale.
+ * Per questo i negozi si ordinano per euro risparmiati sui prodotti in offerta,
+ * e per ognuno si mostra quanti prodotti della lista copre.
  */
-import { CATENE } from '@/data/mock';
-import type { Catena, Offerta, Prodotto, VoceLista } from '@/data/types';
+import type { Catena, DatiCatalogo, Offerta, Prodotto, VoceLista } from '@/data/types';
 import {
-  NegozioVicino,
-  negozioPiuVicino,
+  catena,
+  distanzaKm,
+  type NegozioVicino,
   offerteAttive,
+  offertaValidaPerNegozio,
   prezzoPerUnita,
   prodottiDelGruppo,
   prodotto,
@@ -35,7 +37,7 @@ export type RisultatoCatena = {
   catena: Catena;
   negozio: NegozioVicino;
   righe: RigaConfronto[];
-  /** Voci della lista che hanno un'offerta in questa catena. */
+  /** Voci della lista che hanno un'offerta in questo negozio. */
   trovate: number;
   totale: number;
   risparmio: number;
@@ -46,43 +48,66 @@ export type OpzioniConfronto = {
   conCarta: boolean;
 };
 
-export function confrontaLista(lista: VoceLista[], opzioni: OpzioniConfronto): RisultatoCatena[] {
-  const offerte = offerteAttive().filter((o) => opzioni.conCarta || !o.soloConCarta);
+export function confrontaLista(
+  dati: DatiCatalogo,
+  lista: VoceLista[],
+  opzioni: OpzioniConfronto,
+): RisultatoCatena[] {
+  const offerte = offerteAttive(dati).filter((o) => opzioni.conCarta || !o.soloConCarta);
 
-  const risultati = CATENE.map((catena): RisultatoCatena => {
-    const offerteCatena = offerte.filter((o) => o.catenaId === catena.id);
-    const righe = lista.map((voce) => rigaPerVoce(voce, offerteCatena));
+  const perNegozio = dati.negozi.map((n) => {
+    const distanza = n.distanzaKm ?? distanzaKm(dati.posizione, n);
+    const negozio: NegozioVicino = { ...n, distanzaKm: distanza };
+    const c = catena(dati, n.catenaId) ?? { id: n.catenaId, nome: n.catenaId };
+    const offerteNegozio = offerte.filter((o) => offertaValidaPerNegozio(o, n));
+    const righe = lista.map((voce) => rigaPerVoce(dati, voce, offerteNegozio));
     const trovate = righe.filter((r) => r.offerta).length;
+    const firma = offerteNegozio.map((o) => o.id).join(',');
+
     return {
-      catena,
-      negozio: negozioPiuVicino(catena.id),
-      righe,
-      trovate,
-      totale: somma(righe.map((r) => r.costo)),
-      risparmio: somma(righe.map((r) => r.risparmio)),
+      firma,
+      risultato: {
+        catena: c,
+        negozio,
+        righe,
+        trovate,
+        totale: somma(righe.map((r) => r.costo)),
+        risparmio: somma(righe.map((r) => r.risparmio)),
+      } satisfies RisultatoCatena,
     };
   });
 
-  return risultati.sort(
+  // Se più negozi della stessa catena hanno esattamente le stesse offerte (stessa zona volantino
+  // e nessuna offerta diretta esclusiva), teniamo solo quello più vicino.
+  const miglioriPerFirma = new Map<string, RisultatoCatena>();
+  for (const item of perNegozio) {
+    const chiave = `${item.risultato.catena.id}::${item.firma}`;
+    const esistente = miglioriPerFirma.get(chiave);
+    if (!esistente || item.risultato.negozio.distanzaKm < esistente.negozio.distanzaKm) {
+      miglioriPerFirma.set(chiave, item.risultato);
+    }
+  }
+
+  return Array.from(miglioriPerFirma.values()).sort(
     (a, b) =>
       b.risparmio - a.risparmio || b.trovate - a.trovate || a.negozio.distanzaKm - b.negozio.distanzaKm,
   );
 }
 
-function rigaPerVoce(voce: VoceLista, offerteCatena: Offerta[]): RigaConfronto {
+function rigaPerVoce(dati: DatiCatalogo, voce: VoceLista, offerteNegozio: Offerta[]): RigaConfronto {
   const idAmmessi =
-    voce.tipo === 'prodotto' ? [voce.prodottoId] : prodottiDelGruppo(voce.gruppoId).map((p) => p.id);
+    voce.tipo === 'prodotto' ? [voce.prodottoId] : prodottiDelGruppo(dati, voce.gruppoId).map((p) => p.id);
 
-  const candidate = offerteCatena
+  const candidate = offerteNegozio
     .filter((o) => idAmmessi.includes(o.prodottoId))
-    .sort((a, b) => prezzoPerUnita(a) - prezzoPerUnita(b));
+    .sort((a, b) => prezzoPerUnita(dati, a) - prezzoPerUnita(dati, b));
 
   const migliore = candidate[0];
   if (!migliore) return { voce, costo: 0, risparmio: 0 };
 
   const costo = migliore.prezzo * voce.confezioni;
   const risparmio = migliore.prezzoPrima ? (migliore.prezzoPrima - migliore.prezzo) * voce.confezioni : 0;
-  return { voce, offerta: migliore, prodotto: prodotto(migliore.prodottoId), costo, risparmio };
+  return { voce, offerta: migliore, prodotto: prodotto(dati, migliore.prodottoId), costo, risparmio };
 }
 
 function somma(valori: number[]): number {

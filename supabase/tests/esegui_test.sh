@@ -22,3 +22,4 @@ fi
 for f in "$QUI"/../migrations/*.sql; do "${PSQL[@]}" -f "$f"; done
 "${PSQL[@]}" -f "$QUI/../seed.sql"
 "${PSQL[@]}" -f "$QUI/test_schema.sql"
+"${PSQL[@]}" -f "$QUI/test_partner_e_admin.sql"

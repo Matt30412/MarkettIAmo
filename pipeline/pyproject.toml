@@ -9,7 +9,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-lettura = ["anthropic>=0.70", "pypdfium2>=4.30", "pdfplumber>=0.11"]
+pdf = ["pypdfium2>=4.30", "pdfplumber>=0.11"]
 db = ["psycopg[binary]>=3.2"]
 dev = ["pytest>=8"]
 

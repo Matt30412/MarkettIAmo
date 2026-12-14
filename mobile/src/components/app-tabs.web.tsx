@@ -1,14 +1,14 @@
 import { TabList, TabListProps, TabSlot, TabTrigger, TabTriggerSlotProps, Tabs } from 'expo-router/ui';
 import type { ComponentProps } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import type { AndroidSymbol } from 'expo-symbols';
 
 import { Icona } from '@/components/ui';
-import { MaxContentWidth, Radius, Spacing } from '@/constants/theme';
+import { Fonts, Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useLista } from '@/state/lista';
 
-/** Tab bar per il web: in basso, come sul telefono, così l'anteprima nel browser è fedele. */
+/** Tab bar flottante a pillola per l'anteprima web. */
 export default function AppTabs() {
   const { voci } = useLista();
   return (
@@ -39,63 +39,86 @@ type BottoneTabProps = Omit<TabTriggerSlotProps, 'ref'> &
 function BottoneTab({ children, isFocused, icona, badge, ...props }: BottoneTabProps) {
   const t = useTheme();
   return (
-    <Pressable {...props} style={({ pressed }) => [stili.bottone, pressed && { opacity: 0.6 }]}>
-      <View style={[stili.icona, isFocused && { backgroundColor: t.accentSoft }]}>
-        <Icona ios="circle" md={icona} size={22} colore={isFocused ? 'accent' : 'textSecondary'} />
+    <Pressable
+      {...props}
+      style={({ pressed }) => [
+        stili.bottone,
+        isFocused && { backgroundColor: t.accentSoft },
+        pressed && { opacity: 0.72 },
+      ]}>
+      <View style={stili.iconaWrap}>
+        <Icona ios="circle" md={icona} size={20} colore={isFocused ? 'accent' : 'textSecondary'} />
         {!!badge && (
           <View style={[stili.badge, { backgroundColor: t.offer }]}>
-            <Text style={stili.badgeTesto}>{badge}</Text>
+            <Text style={[stili.badgeTesto, { fontFamily: Fonts?.sans }]}>{badge}</Text>
           </View>
         )}
       </View>
-      <Text style={[stili.etichetta, { color: isFocused ? t.accent : t.textSecondary }]}>{children}</Text>
+      <Text style={[stili.etichetta, { color: isFocused ? t.accent : t.textSecondary, fontFamily: Fonts?.sans }]}>
+        {children}
+      </Text>
     </Pressable>
   );
 }
 
+const OMBRA_PILLOLA = Platform.select<ViewStyle>({
+  web: { boxShadow: '0 8px 28px rgba(23, 22, 20, 0.14)' },
+  default: {},
+});
+
 function BarraTab(props: TabListProps) {
   const t = useTheme();
   return (
-    <View {...props} style={[stili.barra, { backgroundColor: t.surface, borderTopColor: t.border }]}>
-      <View style={stili.interno}>{props.children}</View>
+    <View style={stili.wrapper} pointerEvents="box-none">
+      <View {...props} style={[stili.barra, { backgroundColor: t.surface, borderColor: t.border }, OMBRA_PILLOLA]}>
+        {props.children}
+      </View>
     </View>
   );
 }
 
 const stili = StyleSheet.create({
-  barra: {
+  wrapper: {
     position: 'absolute',
-    bottom: 0,
+    bottom: 14,
     left: 0,
     right: 0,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingTop: Spacing.two,
-    paddingBottom: Spacing.three,
-  },
-  interno: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    width: '100%',
-    maxWidth: MaxContentWidth,
-    alignSelf: 'center',
-  },
-  bottone: { alignItems: 'center', gap: Spacing.one, minWidth: 88 },
-  icona: {
+    alignItems: 'center',
     paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.one,
+  },
+  barra: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    width: '100%',
+    maxWidth: 420,
+    borderRadius: Radius.pill,
+    borderWidth: 1,
+    padding: 6,
+    gap: Spacing.one,
+  },
+  bottone: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    paddingHorizontal: 10,
     borderRadius: Radius.pill,
   },
-  etichetta: { fontSize: 12, fontWeight: 600 },
+  iconaWrap: { position: 'relative' },
+  etichetta: { fontSize: 13, fontWeight: '700' },
   badge: {
     position: 'absolute',
-    top: -2,
-    right: 6,
-    minWidth: 18,
-    height: 18,
+    top: -6,
+    right: -9,
+    minWidth: 17,
+    height: 17,
     borderRadius: 9,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 4,
   },
-  badgeTesto: { color: '#fff', fontSize: 11, fontWeight: 700 },
+  badgeTesto: { color: '#fff', fontSize: 10, fontWeight: '800' },
 });

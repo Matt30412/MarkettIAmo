@@ -1,27 +1,50 @@
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
-import { useColorScheme } from 'react-native';
 
-import { Colors } from '@/constants/theme';
+import { DisclaimerModal } from '@/components/disclaimer-modal';
+import { FonteModal } from '@/components/fonte-modal';
+import { CatalogoProvider } from '@/state/catalogo';
+import { FonteProvider } from '@/state/fonte';
 import { ListaProvider } from '@/state/lista';
+import { TemaProvider, useTema } from '@/state/tema';
 
-export default function RootLayout() {
-  const scheme = useColorScheme() === 'dark' ? 'dark' : 'light';
-  const t = Colors[scheme];
-  const base = scheme === 'dark' ? DarkTheme : DefaultTheme;
+function LayoutContenuto() {
+  const { schema, colori: t } = useTema();
+  const base = schema === 'dark' ? DarkTheme : DefaultTheme;
   const tema = {
     ...base,
-    colors: { ...base.colors, primary: t.accent, background: t.background, card: t.surface, text: t.text, border: t.border },
+    colors: {
+      ...base.colors,
+      primary: t.accent,
+      background: t.background,
+      card: t.surface,
+      text: t.text,
+      border: t.border,
+    },
   };
 
   return (
     <ThemeProvider value={tema}>
-      <ListaProvider>
-        <Stack screenOptions={{ headerBackButtonDisplayMode: 'minimal' }}>
-          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-          <Stack.Screen name="prodotto/[id]" options={{ title: 'Prodotto' }} />
-          <Stack.Screen name="confronto" options={{ title: 'Dove conviene' }} />
-        </Stack>
-      </ListaProvider>
+      <CatalogoProvider>
+        <FonteProvider>
+          <ListaProvider>
+            <Stack screenOptions={{ headerBackButtonDisplayMode: 'minimal' }}>
+              <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+              <Stack.Screen name="prodotto/[id]" options={{ title: 'Prodotto' }} />
+              <Stack.Screen name="confronto" options={{ title: 'Dove conviene' }} />
+            </Stack>
+            <DisclaimerModal />
+            <FonteModal />
+          </ListaProvider>
+        </FonteProvider>
+      </CatalogoProvider>
     </ThemeProvider>
+  );
+}
+
+export default function RootLayout() {
+  return (
+    <TemaProvider>
+      <LayoutContenuto />
+    </TemaProvider>
   );
 }

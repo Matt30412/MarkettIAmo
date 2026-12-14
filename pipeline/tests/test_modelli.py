@@ -3,7 +3,7 @@ from datetime import date
 import pytest
 from pydantic import ValidationError
 
-from pipeline.modelli import OffertaPubblica, Segnalazione
+from pipeline.modelli import OffertaPubblica, RigaLetta, Segnalazione
 
 BASE = dict(
     id=1, catena_id="crai", prodotto_id=1, descrizione="Barilla Spaghetti n.5 500 g",
@@ -42,3 +42,18 @@ def test_segnalazione():
     assert Segnalazione(offerta_id=1, motivo="prezzo", prezzo_visto="0.99").motivo == "prezzo"
     with pytest.raises(ValidationError):
         Segnalazione(offerta_id=1, motivo="non mi piace")
+
+
+def test_offerta_origine_e_riga_estesa():
+    offerta = OffertaPubblica(**(BASE | {"origine": "partner_api", "negozio_id": 42}))
+    assert offerta.origine == "partner_api"
+    assert offerta.negozio_id == 42
+
+    with pytest.raises(ValidationError):
+        OffertaPubblica(**(BASE | {"origine": "sconosciuta"}))
+
+    riga = RigaLetta(nome="Pasta", prezzo="1.29", confidenza=0.92, condizioni="max 3 pezzi")
+    assert riga.confidenza == 0.92
+    assert riga.condizioni == "max 3 pezzi"
+    with pytest.raises(ValidationError):
+        RigaLetta(nome="Pasta", prezzo="1.29", confidenza=1.5)

@@ -36,3 +36,19 @@ def test_date_fuori_dal_volantino():
 
 def test_riga_incerta_va_in_revisione():
     assert da_rivedere(esegui_controlli(riga(incerto=True)))
+
+
+def test_nuovi_controlli_prezzo_formato_e_testo_pdf():
+    r = riga(prezzo=Decimal("0.89"), formato="500 g")
+    esiti = esegui_controlli(r, testo_pdf="Offerta Barilla Spaghetti n.5 500 g € 0,89")
+    assert esiti["prezzo_plausibile"] is True
+    assert esiti["formato_riconosciuto"] is True
+    assert esiti["prezzo_presente_nel_testo_pdf"] is True
+    assert not da_rivedere(esiti)
+
+    r_assurdo = riga(prezzo=Decimal("999.00"), formato="confezione mistero")
+    esiti_bad = esegui_controlli(r_assurdo, testo_pdf="Offerta Barilla € 0,89")
+    assert esiti_bad["prezzo_plausibile"] is False
+    assert esiti_bad["formato_riconosciuto"] is False
+    assert esiti_bad["prezzo_presente_nel_testo_pdf"] is False
+    assert da_rivedere(esiti_bad)

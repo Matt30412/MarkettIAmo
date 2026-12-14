@@ -1,61 +1,76 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Switch, View } from 'react-native';
 
+import { LinkFonte } from '@/components/link-fonte';
 import { AvvisoDati, Badge, Bottone, Card, Icona, Riga, Schermata, Testo } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
+import type { DatiCatalogo } from '@/data/types';
 import { useTheme } from '@/hooks/use-theme';
 import { gruppo, prodotto } from '@/lib/catalogo';
 import { confrontaLista, type RigaConfronto, type RisultatoCatena } from '@/lib/confronto';
 import { distanza, euro } from '@/lib/formato';
 import { apriInMappe } from '@/lib/mappe';
+import { useCatalogo } from '@/state/catalogo';
 import { useLista } from '@/state/lista';
 
 /** "Dove conviene questa settimana la mia lista?": classifica dei negozi vicini. */
 export default function ConfrontoScreen() {
   const t = useTheme();
   const { voci, conCarta, setConCarta } = useLista();
-  const risultati = confrontaLista(voci, { conCarta });
+  const { dati } = useCatalogo();
+  const risultati = confrontaLista(dati, voci, { conCarta });
   const [primo, ...altri] = risultati;
 
   if (voci.length === 0 || !primo) {
     return (
       <Schermata>
-        <Testo colore="textSecondary">Aggiungi qualche prodotto alla lista per vedere il confronto.</Testo>
+        <Testo colore="textSecondary">
+          {voci.length === 0
+            ? 'Aggiungi qualche prodotto alla lista per vedere il confronto.'
+            : 'Nessun negozio trovato nella tua zona per il confronto.'}
+        </Testo>
       </Schermata>
     );
   }
 
   return (
     <Schermata>
+      <Riga style={{ justifyContent: 'space-between' }}>
+        <Testo variante="piccoloForte" colore="textSecondary">
+          {dati.posizione.nome}
+        </Testo>
+        <Testo variante="piccolo" colore="textSecondary">
+          {risultati.length} negozi vicini
+        </Testo>
+      </Riga>
+
       <Card style={stili.interruttore}>
-        <View style={{ flex: 1, gap: Spacing.half }}>
-          <Testo variante="corpoForte">Ho le carte fedeltà</Testo>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Testo variante="corpoForte">Includi offerte con carta fedeltà</Testo>
           <Testo variante="piccolo" colore="textSecondary">
-            Conta anche le offerte valide solo con la carta. Anteprima della v0.3.
+            Attiva se hai le carte dei supermercati della zona.
           </Testo>
         </View>
         <Switch
           value={conCarta}
           onValueChange={setConCarta}
           trackColor={{ true: t.accent, false: t.surfaceMuted }}
-          accessibilityLabel="Conta le offerte solo con carta fedeltà"
+          accessibilityLabel="Includi offerte con carta fedeltà"
         />
       </Card>
 
-      <Card tono="accentSoft" style={[stili.vincitore, { borderColor: t.accent }]}>
-        <Testo variante="piccoloForte" colore="accent">
-          IL PIÙ CONVENIENTE PER LA TUA LISTA
-        </Testo>
-        <View style={{ gap: Spacing.half }}>
+      <Card style={[stili.vincitore, { borderColor: t.accent }]}>
+        <Badge testo="PIÙ CONVENIENTE" tipo="sticker" />
+        <View style={{ gap: 2 }}>
           <Testo variante="titolo">{primo.catena.nome}</Testo>
           <Testo colore="textSecondary">
-            {primo.negozio.zona} · {distanza(primo.negozio.distanzaKm)} da te
+            {primo.negozio.nome ?? primo.negozio.zona} · {distanza(primo.negozio.distanzaKm)} da te
           </Testo>
         </View>
         <Riga style={{ gap: Spacing.four }}>
           <View>
             <Testo variante="piccolo" colore="textSecondary">
-              Risparmi
+              Risparmio stimato
             </Testo>
             <Testo variante="prezzoGrande" colore="accent">
               {euro(primo.risparmio)}
@@ -71,26 +86,38 @@ export default function ConfrontoScreen() {
           </View>
         </Riga>
         <Testo variante="piccolo" colore="textSecondary">
-          Spendi {euro(primo.totale)} per i prodotti in offerta. Gli altri {voci.length - primo.trovate} li paghi a
-          prezzo pieno, che oggi non conosciamo.
+          Totale prodotti in sconto: {euro(primo.totale)}. Gli eventuali prodotti fuori volantino restano a prezzo di
+          scaffale.
         </Testo>
-        <Bottone testo="Portami lì" icona={{ ios: 'location.fill', md: 'near_me' }} onPress={() => apriInMappe(primo.negozio)} />
-        <DettaglioRighe righe={primo.righe} />
+        <Bottone
+          testo="Portami lì"
+          icona={{ ios: 'location.fill', md: 'near_me' }}
+          onPress={() => apriInMappe(primo.negozio, primo.catena.nome)}
+        />
+        <DettaglioRighe righe={primo.righe} dati={dati} />
       </Card>
 
       <View style={{ gap: Spacing.two }}>
         <Testo variante="sottotitolo">Gli altri negozi vicini</Testo>
         {altri.map((r, i) => (
-          <AltroNegozio key={r.catena.id} risultato={r} posizione={i + 2} />
+          <AltroNegozio key={r.negozio.id} risultato={r} posizione={i + 2} dati={dati} />
         ))}
       </View>
 
-      <AvvisoDati testo="Confrontiamo solo i prezzi in offerta dei volantini: i negozi sono ordinati per euro risparmiati rispetto al prezzo barrato. Dividere la lista tra 2-3 negozi arriverà nella v0.2." />
+      <AvvisoDati testo={dati.disclaimer.testo} />
     </Schermata>
   );
 }
 
-function AltroNegozio({ risultato: r, posizione }: { risultato: RisultatoCatena; posizione: number }) {
+function AltroNegozio({
+  risultato: r,
+  posizione,
+  dati,
+}: {
+  risultato: RisultatoCatena;
+  posizione: number;
+  dati: DatiCatalogo;
+}) {
   const [aperto, setAperto] = useState(false);
   const { voci } = useLista();
 
@@ -101,10 +128,11 @@ function AltroNegozio({ risultato: r, posizione }: { risultato: RisultatoCatena;
           <Testo variante="sottotitolo" colore="textSecondary" style={stili.posizione}>
             {posizione}
           </Testo>
-          <View style={{ flex: 1, gap: Spacing.half }}>
+          <View style={{ flex: 1, gap: 2 }}>
             <Testo variante="corpoForte">{r.catena.nome}</Testo>
             <Testo variante="piccolo" colore="textSecondary">
-              {r.negozio.zona} · {distanza(r.negozio.distanzaKm)} · {r.trovate}/{voci.length} in offerta
+              {r.negozio.nome ?? r.negozio.zona} · {distanza(r.negozio.distanzaKm)} · {r.trovate}/{voci.length} in
+              offerta
             </Testo>
           </View>
           <View style={{ alignItems: 'flex-end' }}>
@@ -123,29 +151,36 @@ function AltroNegozio({ risultato: r, posizione }: { risultato: RisultatoCatena;
           />
         </Riga>
       </Pressable>
-      {aperto && <DettaglioRighe righe={r.righe} />}
+      {aperto && <DettaglioRighe righe={r.righe} dati={dati} />}
     </Card>
   );
 }
 
-/** Per ogni voce della lista: l'offerta scelta in questo negozio, o "non in offerta". */
-function DettaglioRighe({ righe }: { righe: RigaConfronto[] }) {
+/** Per ogni voce della lista: l'offerta scelta in questo negozio, o "fuori volantino". */
+function DettaglioRighe({ righe, dati }: { righe: RigaConfronto[]; dati: DatiCatalogo }) {
   const t = useTheme();
   return (
     <View style={[stili.dettaglio, { borderTopColor: t.border }]}>
       {righe.map((r) => (
         <Riga key={r.voce.id} style={{ alignItems: 'flex-start', gap: Spacing.three }}>
-          <View style={{ flex: 1 }}>
+          <View style={{ flex: 1, gap: 2 }}>
             <Testo variante="piccoloForte" colore={r.offerta ? 'text' : 'textSecondary'}>
-              {r.voce.confezioni} × {nomeVoce(r)}
+              {r.voce.confezioni} × {nomeVoce(dati, r)}
             </Testo>
-            {r.offerta?.soloConCarta && <Badge testo="Con carta" tipo="carta" />}
+            <Riga style={{ flexWrap: 'wrap', gap: Spacing.two }}>
+              {r.offerta && <LinkFonte offerta={r.offerta} />}
+              {r.offerta?.soloConCarta && (
+                <Testo variante="piccoloForte" colore="card">
+                  Con carta
+                </Testo>
+              )}
+            </Riga>
           </View>
           {r.offerta ? (
             <Testo variante="piccoloForte">{euro(r.costo)}</Testo>
           ) : (
             <Testo variante="piccolo" colore="textSecondary">
-              non in offerta
+              fuori volantino
             </Testo>
           )}
         </Riga>
@@ -154,18 +189,19 @@ function DettaglioRighe({ righe }: { righe: RigaConfronto[] }) {
   );
 }
 
-function nomeVoce(r: RigaConfronto): string {
-  if (r.prodotto) return `${r.prodotto.marca} ${r.prodotto.nome}, ${r.prodotto.formato}`;
+function nomeVoce(dati: DatiCatalogo, r: RigaConfronto): string {
+  if (r.prodotto) return `${r.prodotto.marca ? `${r.prodotto.marca} ` : ''}${r.prodotto.nome}, ${r.prodotto.formato}`;
   if (r.voce.tipo === 'prodotto') {
-    const p = prodotto(r.voce.prodottoId);
-    return p ? `${p.marca} ${p.nome}` : 'Prodotto';
+    const p = prodotto(dati, r.voce.prodottoId);
+    return p ? `${p.marca ? `${p.marca} ` : ''}${p.nome}` : 'Prodotto';
   }
-  return `${gruppo(r.voce.gruppoId).nome} (qualsiasi marca)`;
+  const g = gruppo(dati, r.voce.gruppoId);
+  return g ? `${g.nome} (qualsiasi marca)` : 'Categoria';
 }
 
 const stili = StyleSheet.create({
   interruttore: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three },
   vincitore: { gap: Spacing.three, borderWidth: 2 },
   posizione: { width: 24, textAlign: 'center' },
-  dettaglio: { gap: Spacing.two, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: Spacing.three },
+  dettaglio: { gap: Spacing.two, borderTopWidth: 1, paddingTop: Spacing.three },
 });

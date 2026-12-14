@@ -1,81 +1,207 @@
+import { router } from 'expo-router';
 import { useState } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { RigaOfferta } from '@/components/riga-offerta';
-import { AvvisoDati, Chip, Icona, Riga, Schermata, Testo } from '@/components/ui';
-import { Spacing } from '@/constants/theme';
-import { CATENE, POSIZIONE_UTENTE } from '@/data/mock';
+import { CardOffertaOrizzontale, RigaOfferta } from '@/components/riga-offerta';
+import { AvvisoDati, Badge, Chip, Icona, Riga, Schermata, Testo } from '@/components/ui';
+import { Fonts, Radius, Spacing } from '@/constants/theme';
 import type { Offerta } from '@/data/types';
+import { useTheme } from '@/hooks/use-theme';
 import { offerteAttive, prezzoPerUnita, prodotto } from '@/lib/catalogo';
+import { confrontaLista } from '@/lib/confronto';
+import { distanza, euro } from '@/lib/formato';
+import { useCatalogo } from '@/state/catalogo';
 import { useLista } from '@/state/lista';
+import { useTema } from '@/state/tema';
 
-/** Home: le offerte della settimana nei negozi vicini, prima quelle dei prodotti abituali. */
+/** Home: le offerte della settimana, il risparmio migliore per la lista e i filtri catena. */
 export default function OfferteScreen() {
-  const { voci } = useLista();
+  const t = useTheme();
+  const { schema, cambiaTema } = useTema();
+  const { voci, conCarta } = useLista();
+  const { dati, modalita, caricamento, errore, aggiorna } = useCatalogo();
   const [catenaScelta, setCatenaScelta] = useState<string | null>(null);
 
-  const offerte = offerteAttive()
-    .filter((o) => !catenaScelta || o.catenaId === catenaScelta)
+  const catenaAttiva =
+    catenaScelta && dati.catene.some((c) => c.id === catenaScelta) ? catenaScelta : null;
+
+  const offerte = offerteAttive(dati)
+    .filter((o) => !catenaAttiva || o.catenaId === catenaAttiva)
     .sort((a, b) => percentuale(b) - percentuale(a));
 
-  // Per ogni prodotto abituale, solo l'offerta più conveniente (al kg/litro per le voci "qualsiasi marca").
   const tue = voci
     .map((v) =>
       offerte
-        .filter((o) => (v.tipo === 'prodotto' ? o.prodottoId === v.prodottoId : prodotto(o.prodottoId)?.gruppoId === v.gruppoId))
-        .sort((a, b) => prezzoPerUnita(a) - prezzoPerUnita(b))[0],
+        .filter((o) =>
+          v.tipo === 'prodotto'
+            ? o.prodottoId === v.prodottoId
+            : prodotto(dati, o.prodottoId)?.gruppoId === v.gruppoId,
+        )
+        .sort((a, b) => prezzoPerUnita(dati, a) - prezzoPerUnita(dati, b))[0],
     )
     .filter((o): o is Offerta => o !== undefined)
     .filter((o, i, tutte) => tutte.findIndex((x) => x.id === o.id) === i);
   const altre = offerte.filter((o) => !tue.includes(o));
 
+  const migliore = voci.length > 0 ? confrontaLista(dati, voci, { conCarta })[0] : undefined;
+
   return (
-    <Schermata conTab>
+    <Schermata
+      conTab
+      refreshControl={<RefreshControl refreshing={caricamento} onRefresh={() => void aggiorna()} />}>
       <View style={stili.intestazione}>
-        <Testo variante="titolo">Offerte vicino a te</Testo>
-        <Riga>
-          <Icona ios="location.fill" md="location_on" size={14} colore="accent" />
-          <Testo variante="piccolo" colore="textSecondary">
-            {POSIZIONE_UTENTE.nome} · posizione simulata
-          </Testo>
+        <Riga style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+          <View style={{ flex: 1, gap: 2 }}>
+            <Testo variante="piccoloForte" colore="accent">
+              SUPERMARKETTIAMO
+            </Testo>
+            <Testo variante="titolo">Le offerte di oggi</Testo>
+          </View>
+          <Riga style={{ gap: Spacing.two }}>
+            {modalita !== 'live' && (
+              <Badge testo={modalita === 'cache' ? 'Offline' : 'Demo'} tipo={modalita === 'cache' ? 'carta' : 'neutro'} />
+            )}
+            <Pressable
+              onPress={cambiaTema}
+              accessibilityLabel="Cambia tema chiaro o scuro"
+              style={({ pressed }) => [
+                stili.temaBtn,
+                { backgroundColor: t.surface, borderColor: t.border },
+                pressed && { opacity: 0.7 },
+              ]}>
+              <Icona
+                ios={schema === 'light' ? 'moon.fill' : 'sun.max.fill'}
+                md={schema === 'light' ? 'dark_mode' : 'light_mode'}
+                size={18}
+              />
+            </Pressable>
+          </Riga>
         </Riga>
+
+        <View style={[stili.zonaPill, { backgroundColor: t.surfaceMuted }]}>
+          <Icona ios="location.fill" md="location_on" size={14} colore="accent" />
+          <Testo variante="piccoloForte" colore="textSecondary">
+            {dati.posizione.nome}
+          </Testo>
+        </View>
       </View>
 
+      {errore && (
+        <AvvisoDati
+          testo={`Connessione assente (${errore}). Mostriamo i dati ${modalita === 'cache' ? 'salvati in locale' : 'di esempio'}.`}
+        />
+      )}
+
+      {migliore && migliore.risparmio > 0 ? (
+        <Pressable
+          onPress={() => router.push('/confronto')}
+          style={({ pressed }) => [
+            stili.hero,
+            { backgroundColor: t.accent },
+            pressed && { opacity: 0.9 },
+          ]}>
+          <View style={stili.heroTop}>
+            <Text style={[stili.heroKicker, { color: t.onAccent, fontFamily: Fonts?.sans }]}>
+              MIGLIOR SPESA DELLA SETTIMANA
+            </Text>
+            <Text style={[stili.heroTitolo, { color: t.onAccent, fontFamily: Fonts?.sans }]}>
+              Risparmi fino a {euro(migliore.risparmio)}
+            </Text>
+            <Text style={[stili.heroSotto, { color: t.onAccent, fontFamily: Fonts?.sans }]}>
+              {migliore.catena.nome} {migliore.negozio.zona} · {distanza(migliore.negozio.distanzaKm)} ·{' '}
+              {migliore.trovate}/{voci.length} prodotti della tua lista
+            </Text>
+          </View>
+          <View style={[stili.heroCta, { backgroundColor: t.sticker }]}>
+            <Text style={[stili.heroCtaTesto, { color: t.onSticker, fontFamily: Fonts?.sans }]}>
+              Vedi dove conviene →
+            </Text>
+          </View>
+        </Pressable>
+      ) : (
+        voci.length === 0 && (
+          <Pressable
+            onPress={() => router.navigate('/cerca')}
+            style={({ pressed }) => [
+              stili.hero,
+              { backgroundColor: t.accent },
+              pressed && { opacity: 0.9 },
+            ]}>
+            <View style={stili.heroTop}>
+              <Text style={[stili.heroKicker, { color: t.onAccent, fontFamily: Fonts?.sans }]}>
+                LA TUA SPESA SU MISURA
+              </Text>
+              <Text style={[stili.heroTitolo, { color: t.onAccent, fontFamily: Fonts?.sans }]}>
+                Scopri dove conviene fare la spesa
+              </Text>
+              <Text style={[stili.heroSotto, { color: t.onAccent, fontFamily: Fonts?.sans }]}>
+                Aggiungi i prodotti che compri di solito per confrontare i supermercati vicini.
+              </Text>
+            </View>
+            <View style={[stili.heroCta, { backgroundColor: t.sticker }]}>
+              <Text style={[stili.heroCtaTesto, { color: t.onSticker, fontFamily: Fonts?.sans }]}>
+                Inizia a cercare →
+              </Text>
+            </View>
+          </Pressable>
+        )
+      )}
+
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={stili.chips}>
-        <Chip testo="Tutte" attivo={catenaScelta === null} onPress={() => setCatenaScelta(null)} />
-        {CATENE.map((c) => (
+        <Chip testo="Tutte" attivo={catenaAttiva === null} onPress={() => setCatenaScelta(null)} />
+        {dati.catene.map((c) => (
           <Chip
             key={c.id}
             testo={c.nome}
-            attivo={catenaScelta === c.id}
-            onPress={() => setCatenaScelta(catenaScelta === c.id ? null : c.id)}
+            attivo={catenaAttiva === c.id}
+            onPress={() => setCatenaScelta(catenaAttiva === c.id ? null : c.id)}
           />
         ))}
       </ScrollView>
 
-      <AvvisoDati testo="Bozza con dati di esempio. L'app mostra solo i prezzi in offerta dei volantini, non i prezzi normali di scaffale." />
-
       {tue.length > 0 && (
         <View style={stili.sezione}>
-          <Testo variante="sottotitolo">I tuoi prodotti in offerta</Testo>
-          <Testo variante="piccolo" colore="textSecondary" style={{ marginTop: -Spacing.one }}>
-            {tue.length} prodotti su {voci.length} della tua lista, al prezzo migliore
-          </Testo>
-          {tue.map((o) => (
-            <RigaOfferta key={o.id} offerta={o} abituale />
-          ))}
+          <Riga style={{ justifyContent: 'space-between' }}>
+            <View style={{ gap: 2 }}>
+              <Testo variante="sottotitolo">Dalla tua lista</Testo>
+              <Testo variante="piccolo" colore="textSecondary">
+                {tue.length} prodotti in sconto al prezzo migliore
+              </Testo>
+            </View>
+            <Pressable onPress={() => router.navigate('/lista')} hitSlop={6}>
+              <Testo variante="piccoloForte" colore="accent">
+                Modifica →
+              </Testo>
+            </Pressable>
+          </Riga>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={stili.carosello}>
+            {tue.map((o) => (
+              <CardOffertaOrizzontale key={o.id} offerta={o} />
+            ))}
+          </ScrollView>
         </View>
       )}
 
       <View style={stili.sezione}>
-        <Testo variante="sottotitolo">Altre offerte ({altre.length})</Testo>
+        <Riga style={{ justifyContent: 'space-between' }}>
+          <Testo variante="sottotitolo">Occasioni della settimana</Testo>
+          <Testo variante="piccoloForte" colore="textSecondary">
+            {altre.length} offerte
+          </Testo>
+        </Riga>
         {altre.map((o) => (
           <RigaOfferta key={o.id} offerta={o} />
         ))}
         {altre.length === 0 && (
-          <Testo colore="textSecondary">{"Nessun'altra offerta per questa catena."}</Testo>
+          <Testo colore="textSecondary">
+            {offerte.length === 0
+              ? 'Nessuna offerta attiva al momento per questa zona.'
+              : "Nessun'altra offerta per questa catena."}
+          </Testo>
         )}
       </View>
+
+      <AvvisoDati testo={dati.disclaimer.testo} />
     </Schermata>
   );
 }
@@ -85,7 +211,41 @@ function percentuale(o: Offerta): number {
 }
 
 const stili = StyleSheet.create({
-  intestazione: { gap: Spacing.one, paddingTop: Spacing.two },
+  intestazione: { gap: Spacing.two, paddingTop: Spacing.one },
+  temaBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  zonaPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: Radius.pill,
+  },
+  hero: {
+    borderRadius: Radius.xl,
+    padding: 18,
+    gap: Spacing.three,
+  },
+  heroTop: { gap: 4 },
+  heroKicker: { fontSize: 11, fontWeight: '800', letterSpacing: 0.7, opacity: 0.85 },
+  heroTitolo: { fontSize: 24, lineHeight: 29, fontWeight: '800', letterSpacing: -0.5 },
+  heroSotto: { fontSize: 14, lineHeight: 19, fontWeight: '500', opacity: 0.92 },
+  heroCta: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: Radius.pill,
+  },
+  heroCtaTesto: { fontSize: 14, fontWeight: '800' },
   chips: { gap: Spacing.two, paddingRight: Spacing.three },
   sezione: { gap: Spacing.two },
+  carosello: { gap: Spacing.two, paddingRight: Spacing.three },
 });

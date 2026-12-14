@@ -16,7 +16,7 @@ Le decisioni principali, ognuna spiegata più avanti:
 | D1 | Supabase (Postgres + PostGIS) come unico backend | Un solo servizio per database, login, file e API; nessun server da gestire |
 | D2 | Staging separato dalla pubblicazione | I dati letti dall'AI non arrivano mai all'utente senza passare controlli e revisione |
 | D3 | Pipeline a "macchina a stati" con un job breve ogni 30 minuti | Ogni volantino avanza di un passo per volta; un errore blocca un volantino, non tutto |
-| D4 | Claude Haiku 5.5 in Batch, Sonnet 5.5 solo sulle pagine dubbie | Costo per pagina intorno a 0,001–0,005 $, qualità alta dove serve |
+| D4 | Pipeline multi-provider con AI economiche/cinesi + MinerU e verifica incrociata | **Qwen2.5-VL / GLM-4.5V / DeepSeek-VL2 / Gemini Flash** o self-hosted (**MinerU / vLLM**) (~0,0003–0,0015 $/pagina), con doppio modello sulle righe dubbie |
 | D5 | Il confronto della lista gira sul telefono | Funziona offline al supermercato, la lista non lascia il telefono, costo server zero |
 | D6 | "Pacchetto offerte della zona" scaricato e messo in cache dall'app | Una richiesta a settimana per utente invece di dieci a sessione |
 | D7 | Tabella di alias per abbinare i prodotti | Ogni abbinamento confermato da una persona vale per sempre: la revisione cala settimana dopo settimana |
@@ -103,8 +103,9 @@ Conti: 2 sessioni a settimana per utente, ~8 richieste a sessione, picco ×10 ri
 | Database | Postgres con PostGIS, `pg_trgm`, `unaccent` | Supabase | Dati, regole di accesso (RLS), funzioni RPC |
 | File | Supabase Storage (bucket privati) | Supabase | PDF originali e pagine renderizzate |
 | Login | Supabase Auth, accesso anonimo al primo avvio | Supabase | Identità per sincronizzare la lista e limitare le segnalazioni |
-| Pipeline | Python 3.12, `anthropic`, `pypdfium2`, `pdfplumber`, `httpx` | GitHub Actions (cron) nella fase Napoli | Connettori, rendering, estrazione, controlli, abbinamento |
-| Pannello admin | Piccola app web React | Hosting statico gratuito | Revisione, catalogo, pubblicazione |
+| Pipeline | Python 3.12, `httpx`, `pydantic`, `pypdfium2`, `pdfplumber` | GitHub Actions (cron) / worker locale | Connettori, rendering, estrazione multi-modello (Qwen-VL/GLM-VL/DeepSeek/MinerU), verifica a 3 livelli |
+| API Partner | Supabase Edge Function (`supabase/functions/partner-offerte/`) | Supabase Edge | Onboarding partner, verifica chiave SHA-256 scoped per negozio, invio JSON/CSV |
+| Pannello admin | Web app React + Vite (`admin/`) | Hosting statico gratuito | Revisione righe, coda segnalazioni, verifica partner, chiavi API e invii diretti |
 | Monitoraggio | Sentry (app e admin), tabella `eventi_pipeline`, riepilogo giornaliero via email/Telegram | — | Errori, qualità, costi |
 
 ---
@@ -323,7 +324,7 @@ scoperto ─► scaricato ─► pagine_pronte ─► in_lettura ─► letto �
 | Download | Scarica il PDF, calcola l'hash, scarta i doppioni | Rispetta i termini d'uso di ogni sito; pause tra le richieste |
 | Rendering | PDF → PNG per pagina, più lo strato di testo se c'è | `pypdfium2` (licenza permissiva; evitare PyMuPDF, che è AGPL). Pagine a ~1630×2300 px: vedi §5.2 |
 | Deduplica | Hash di ogni pagina; se la stessa pagina è già stata letta (altra zona o settimana prima) si copiano le righe | Su scala nazionale toglie il 30–60% delle letture (stima del documento di prodotto) |
-| Lettura AI | Batch con Haiku 5.5; poi Sonnet 5.5 sulle pagine con righe sospette | Vedi §5.2 |
+| Lettura AI | Modelli AI economici/cinesi (Qwen2.5-VL, GLM-4.5V, DeepSeek) o MinerU; secondo modello su righe dubbie | Vedi §5.2 |
 | Controlli | Regole gratuite su ogni riga | Vedi §5.3 |
 | Abbinamento | Riga → prodotto del catalogo | Vedi §5.4 |
 | Revisione | Le righe incerte vanno nel pannello | 100% nelle prime 2 settimane di ogni catena, poi solo le incerte + campione del 5% |
@@ -331,26 +332,24 @@ scoperto ─► scaricato ─► pagine_pronte ─► in_lettura ─► letto �
 
 **Coda di lavoro senza componenti in più.** I passi si prendono dal database con `select … for update skip locked`: è una coda affidabile dentro Postgres. Redis o SQS servono solo se un giorno ci saranno molti worker in parallelo.
 
-### 5.2 Lettura con Claude: modelli, formato, costi
+### 5.2 Lettura multi-modello a basso costo e verifica a 3 livelli
 
-- **Modelli**: `claude-haiku-5-5` per tutte le pagine, `claude-sonnet-5-5` solo per le pagine con righe che falliscono i controlli. Prezzi di listino: Haiku 0,10 $ / 0,50 $ per milione di token in/out (prompt fino a 100 mila token), Sonnet 2 $ / 10 $; **la Message Batches API dimezza tutto** e restituisce i risultati entro 24 ore (di solito entro un'ora), fino a 100.000 richieste per lotto. Per volantini settimanali il ritardo non conta.
-- **Immagini**: questi modelli leggono immagini fino a 2576 px sul lato lungo e 4784 token visivi; un'immagine costa `ceil(larghezza/28) × ceil(altezza/28)` token. Una pagina in formato A4 sta nel limite a circa **1630×2300 px ≈ 4.780 token**: si renderizza direttamente a quella misura, così il modello non ridimensiona e le coordinate dei riquadri che restituisce corrispondono ai pixel della nostra immagine.
-- **Formato dell'output**: *structured outputs* (`output_config.format` con uno schema JSON, o `client.messages.parse` con un modello Pydantic): la risposta è sempre JSON valido secondo lo schema, niente parsing fragile. Lo schema per riga: `nome`, `marca`, `formato`, `prezzo`, `prezzo_prima`, `prezzo_unitario`, `solo_con_carta`, `valido_dal`, `valido_al`, `riquadro`, `incerto` (booleano che il modello imposta da sé).
-- **Ragionamento**: Haiku 5.5 ragiona per default; si parte con `output_config.effort: "low"` e si misura sul set di prova se `medium` migliora abbastanza da valere i token in più. I parametri `temperature`/`top_p` non vanno inviati.
-- **Contesto in più gratis**: insieme all'immagine si manda lo strato di testo del PDF, quando c'è: aiuta a leggere i prezzi piccoli senza costi aggiuntivi rilevanti.
-- **Secondo parere**: quando Sonnet rilegge una pagina, le righe su cui Haiku e Sonnet concordano passano senza revisione; quelle su cui non concordano vanno a una persona. È il modo più economico per trovare gli errori.
+Per abbattere i costi rispetto ai modelli frontier pur mantenendo affidabilità > 90% sui volantini PDF, la pipeline (`pipeline/pipeline/estrattori/` e `pipeline/pipeline/verifica.py`) supporta un'architettura **multi-provider** via HTTP OpenAI-compatible + adapter open-source:
 
-Costo stimato per pagina (da verificare con il set di prova):
+- **Modelli cloud economici e cinesi**: `qwen-vl` (**Qwen2.5-VL-72B-Instruct** via DashScope/SiliconFlow/OpenRouter, ~0,0005–0,001 $/pagina, eccellente su tabelle e layout), `glm-vl` (**GLM-4.5V / GLM-4V-Flash**), `deepseek` (**DeepSeek-VL2** / `deepseek-chat` su testo OCR) e `gemini-flash`.
+- **Self-hosted / Open-source GitHub**: adapter per **MinerU** (`opendatalab/MinerU`) per estrazione layout PDF → Markdown/JSON, ed endpoint `locale` (vLLM / Ollama / SGLang) per eseguire Qwen2.5-VL, PaddleOCR-VL o GLM-OCR a costo API zero.
+- **Verifica a 3 livelli (`verifica.py`)**:
+  1. Controlli deterministici su ogni riga (`controlli.py`: prezzo plausibile, prezzo unitario ±3%, sconto 5–70%, formato riconosciuto, date nel volantino, riscontro sullo strato `testo_pdf`).
+  2. **Verifica incrociata su secondo modello**: se una pagina ha righe con check falliti o `confidenza < 0.85`, viene rieseguita con un modello diverso (es. primario `qwen-vl` → verificatore `glm-vl`), confrontando prezzo e formato (`verifica_secondaria`).
+  3. **Revisione admin**: ogni riga con disaccordo o check fallito finisce in stato `da_rivedere` nella coda del pannello `admin/` per approvazione rapida con foto della pagina e bounding box.
 
-| Voce | Token | Haiku 5.5 batch | Sonnet 5.5 batch |
-| --- | --- | --- | --- |
-| Immagine + istruzioni + testo PDF | ~5.800 in | 0,0003 $ | 0,006 $ |
-| Righe JSON + ragionamento breve | ~4.000 out | 0,001 $ | 0,02 $ |
-| **Totale per pagina** | | **~0,0013 $** | **~0,026 $** |
+### 5.2-bis API Partner Supermercati e Verifica Identità
 
-Con Sonnet sul 15% delle pagine il costo medio è **~0,005 $ a pagina**: Napoli (3–6 mila pagine) 15–30 $/mese, Italia dopo la deduplica 200–500 $/mese. Il costo AI resta piccolo rispetto alle ore di revisione: per questo gli sforzi vanno sui controlli automatici e sugli alias.
+I supermercati che collaborano possono inviare direttamente i prezzi dei propri punti vendita in **JSON o CSV** tramite la Edge Function `supabase/functions/partner-offerte/` (vedi [docs/api-partner.md](docs/api-partner.md)), evitando errori di lettura dei volantini:
 
-**Prima di costruire la pipeline**: etichettare a mano 20–30 pagine reali di 3–4 catene e misurare Haiku (effort low/medium) e Sonnet su quelle. Metriche: % di righe con prezzo giusto, % di prodotti trovati, % di righe marcate "carta" correttamente, costo reale per pagina. Questo set di prova resta poi come test di regressione per ogni cambio di prompt o di modello.
+1. **Richiesta e Verifica Identità**: il supermercato invia ragione sociale, Partita IVA (validata anche con cifra di controllo), email aziendale, eventuale PEC/sito HTTPS e la lista di `negozio_id` tramite `POST /richiesta` (RPC `richiedi_accesso_partner`), ricevendo un `codice_verifica` (`SMK-VERIFY-...`). Lo stato resta `in_attesa` finché un amministratore dal pannello `admin/` non verifica l'identità (visura camerale, PEC, DNS, chiamata o contratto) e approva esplicitamente i singoli `partner_negozi` via `verifica_partner`.
+2. **Chiavi API scoped**: per i partner `verificato`, l'admin genera una chiave `smk_live_...` mostrata **una sola volta**; Postgres salva esclusivamente `prefisso` e `hash_chiave` SHA-256 (`chiavi_api_partner`).
+3. **Isolamento per negozio e coda di moderazione**: ogni chiamata `POST /offerte` verifica che ogni `negozio_id` appartenga ai `negozi_autorizzati` del partner (`403 FORBIDDEN_STORE` altrimenti), applica i controlli automatici e i vincoli legali (nessun campo immagine, `url_fonte` HTTPS obbligatorio) e salva in `invii_partner`. I nuovi partner partono con `livello_fiducia = 'revisione_obbligatoria'` (approvazione admin prima della pubblicazione); solo i partner fidati promossi a `pubblicazione_diretta` pubblicano subito le righe valide con `prodotto_id` noto e tutti i controlli superati (`offerte.origine = 'partner_api'`).
 
 ### 5.3 Controlli automatici
 

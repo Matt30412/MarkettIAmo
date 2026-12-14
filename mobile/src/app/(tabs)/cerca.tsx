@@ -1,26 +1,33 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { Badge, Card, Chip, Icona, Riga, Schermata, Testo } from '@/components/ui';
-import { Radius, Spacing } from '@/constants/theme';
-import { GRUPPI } from '@/data/mock';
+import { Badge, Card, Icona, Riga, Schermata, Testo } from '@/components/ui';
+import { Fonts, Radius, Spacing } from '@/constants/theme';
 import type { Prodotto } from '@/data/types';
-import { catena, cerca, gruppo, offerteDelProdotto, prezzoPerUnita } from '@/lib/catalogo';
-import { euro, prezzoUnitario } from '@/lib/formato';
 import { useTheme } from '@/hooks/use-theme';
+import { catena, cerca, gruppo, offerteDelProdotto, prezzoPerUnita } from '@/lib/catalogo';
+import { IconaCategoria, stileCategoria } from '@/lib/categorie-ui';
+import { euro, prezzoUnitario } from '@/lib/formato';
+import { useCatalogo } from '@/state/catalogo';
+import { useTema } from '@/state/tema';
 
-/** Ricerca di un prodotto, con il prezzo migliore della settimana per ognuno. */
+/** Ricerca di un prodotto o categoria con il prezzo migliore della settimana. */
 export default function CercaScreen() {
   const t = useTheme();
+  const { schema } = useTema();
+  const { dati } = useCatalogo();
   const [testo, setTesto] = useState('');
-  const risultati = cerca(testo);
+  const risultati = cerca(dati, testo);
 
   return (
     <Schermata conTab>
-      <Testo variante="titolo" style={{ paddingTop: Spacing.two }}>
-        Cerca un prodotto
-      </Testo>
+      <View style={{ gap: 2, paddingTop: Spacing.one }}>
+        <Testo variante="piccoloForte" colore="accent">
+          CATALOGO OFFERTE
+        </Testo>
+        <Testo variante="titolo">Cerca un prodotto</Testo>
+      </View>
 
       <View style={[stili.campo, { backgroundColor: t.surface, borderColor: t.border }]}>
         <Icona ios="magnifyingglass" md="search" size={18} colore="textSecondary" />
@@ -29,7 +36,7 @@ export default function CercaScreen() {
           onChangeText={setTesto}
           placeholder="Es. passata, Barilla, caffè…"
           placeholderTextColor={t.textSecondary}
-          style={[stili.input, { color: t.text }]}
+          style={[stili.input, { color: t.text, fontFamily: Fonts?.sans }]}
           autoCorrect={false}
           returnKeyType="search"
           clearButtonMode="while-editing"
@@ -39,19 +46,34 @@ export default function CercaScreen() {
       {testo.trim() === '' ? (
         <View style={{ gap: Spacing.two }}>
           <Testo variante="piccoloForte" colore="textSecondary">
-            CATEGORIE
+            SFOGLIA PER REPARTO
           </Testo>
           <View style={stili.categorie}>
-            {GRUPPI.map((g) => (
-              <Chip key={g.id} testo={g.nome} attivo={false} onPress={() => setTesto(g.nome)} />
-            ))}
+            {dati.gruppi.map((g) => {
+              const s = stileCategoria(g.id || g.nome);
+              const bg = schema === 'dark' ? s.bgDark : s.bgLight;
+              const fg = schema === 'dark' ? s.fgDark : s.fgLight;
+              return (
+                <Pressable
+                  key={g.id}
+                  onPress={() => setTesto(g.nome)}
+                  style={({ pressed }) => [
+                    stili.catChip,
+                    { backgroundColor: bg },
+                    pressed && { opacity: 0.72 },
+                  ]}>
+                  <Text style={[stili.catChipTesto, { color: fg, fontFamily: Fonts?.sans }]}>{g.nome}</Text>
+                </Pressable>
+              );
+            })}
           </View>
         </View>
       ) : risultati.length === 0 ? (
-        <Testo colore="textSecondary">
-          Nessun prodotto trovato per “{testo}”. Nella versione vera il catalogo verrà da Open Food Facts e dai
-          volantini.
-        </Testo>
+        <Card>
+          <Testo colore="textSecondary">
+            {`Nessun risultato per “${testo}”. Prova con un'altra marca o categoria.`}
+          </Testo>
+        </Card>
       ) : (
         <View style={{ gap: Spacing.two }}>
           {risultati.map((p) => (
@@ -64,34 +86,39 @@ export default function CercaScreen() {
 }
 
 function RisultatoRicerca({ prodotto: p }: { prodotto: Prodotto }) {
-  const offerte = offerteDelProdotto(p.id);
+  const { dati } = useCatalogo();
+  const offerte = offerteDelProdotto(dati, p.id);
   const migliore = offerte[0];
-  const unita = gruppo(p.gruppoId).unita;
+  const g = gruppo(dati, p.gruppoId);
+  const unita = g?.unita ?? 'pz';
 
   return (
     <Card onPress={() => router.push({ pathname: '/prodotto/[id]', params: { id: p.id } })}>
       <Riga style={{ gap: Spacing.three }}>
-        <View style={{ flex: 1, gap: Spacing.half }}>
+        <IconaCategoria categoria={g?.id ?? p.gruppoId} size={40} />
+        <View style={{ flex: 1, gap: 2 }}>
           <Testo variante="corpoForte">
-            {p.marca} {p.nome}
+            {p.marca ? `${p.marca} ` : ''}
+            {p.nome}
           </Testo>
           <Testo variante="piccolo" colore="textSecondary">
-            {p.formato} · {gruppo(p.gruppoId).nome}
+            {p.formato} · {g?.nome ?? 'Catalogo'}
           </Testo>
           {migliore ? (
-            <Testo variante="piccolo" colore="accent">
-              {offerte.length === 1 ? 'In offerta da ' : `In offerta in ${offerte.length} negozi, il migliore è `}
-              {catena(migliore.catenaId).nome}
+            <Testo variante="piccoloForte" colore="accent">
+              {offerte.length === 1 ? 'Da ' : `Miglior prezzo da `}
+              {catena(dati, migliore.catenaId)?.nome ?? migliore.catenaId}
+              {offerte.length > 1 ? ` (${offerte.length} offerte)` : ''}
             </Testo>
           ) : (
-            <Badge testo="Non in offerta questa settimana" tipo="neutro" />
+            <Badge testo="Fuori volantino" tipo="neutro" />
           )}
         </View>
         {migliore && (
           <View style={{ alignItems: 'flex-end' }}>
             <Testo variante="prezzo">{euro(migliore.prezzo)}</Testo>
             <Testo variante="piccolo" colore="textSecondary">
-              {prezzoUnitario(prezzoPerUnita(migliore), unita)}
+              {prezzoUnitario(prezzoPerUnita(dati, migliore), unita)}
             </Testo>
           </View>
         )}
@@ -106,10 +133,16 @@ const stili = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.two,
-    borderRadius: Radius.medium,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: Radius.large,
+    borderWidth: 1,
     paddingHorizontal: Spacing.three,
   },
-  input: { flex: 1, fontSize: 17, paddingVertical: 12 },
+  input: { flex: 1, fontSize: 16, paddingVertical: 13 },
   categorie: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two },
+  catChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: Radius.pill,
+  },
+  catChipTesto: { fontSize: 14, fontWeight: '700' },
 });

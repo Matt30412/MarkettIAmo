@@ -1,47 +1,63 @@
 import { router } from 'expo-router';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Bottone, BottoneTondo, Card, Icona, Riga, Schermata, Testo } from '@/components/ui';
-import { Spacing } from '@/constants/theme';
+import { Fonts, Radius, Spacing } from '@/constants/theme';
 import type { VoceLista } from '@/data/types';
+import { useTheme } from '@/hooks/use-theme';
 import { gruppo, prodotto } from '@/lib/catalogo';
+import { IconaCategoria } from '@/lib/categorie-ui';
 import { confrontaLista } from '@/lib/confronto';
-import { euro } from '@/lib/formato';
+import { distanza, euro } from '@/lib/formato';
+import { useCatalogo } from '@/state/catalogo';
 import { useLista } from '@/state/lista';
 
-/** La lista dei prodotti abituali, con l'anteprima del negozio più conveniente. */
+/** La lista dei prodotti abituali, con il negozio più conveniente della settimana. */
 export default function ListaScreen() {
+  const t = useTheme();
   const { voci, conCarta } = useLista();
-  const migliore = voci.length > 0 ? confrontaLista(voci, { conCarta })[0] : undefined;
+  const { dati } = useCatalogo();
+  const migliore = voci.length > 0 ? confrontaLista(dati, voci, { conCarta })[0] : undefined;
 
   return (
     <Schermata conTab>
-      <View style={{ gap: Spacing.one, paddingTop: Spacing.two }}>
+      <View style={{ gap: 2, paddingTop: Spacing.one }}>
+        <Testo variante="piccoloForte" colore="accent">
+          SPESA ABITUALE
+        </Testo>
         <Testo variante="titolo">La mia lista</Testo>
         <Testo colore="textSecondary">
-          I prodotti che compri di solito. Ogni settimana ti diciamo dove conviene comprarli.
+          I tuoi prodotti fissi: ogni settimana calcoliamo dove spendi meno.
         </Testo>
       </View>
 
-      {migliore && migliore.risparmio > 0 && (
-        <Card tono="accentSoft" style={{ gap: Spacing.three, borderWidth: 0 }} onPress={() => router.push('/confronto')}>
-          <View style={{ gap: Spacing.half }}>
-            <Testo variante="piccoloForte" colore="accent">
-              QUESTA SETTIMANA CONVIENE
-            </Testo>
-            <Testo variante="sottotitolo">
+      {migliore && migliore.trovate > 0 && (
+        <Pressable
+          onPress={() => router.push('/confronto')}
+          style={({ pressed }) => [
+            stili.hero,
+            { backgroundColor: t.accent },
+            pressed && { opacity: 0.9 },
+          ]}>
+          <View style={{ gap: 4 }}>
+            <Text style={[stili.heroKicker, { color: t.onAccent, fontFamily: Fonts?.sans }]}>
+              DOVE CONVIENE QUESTA SETTIMANA
+            </Text>
+            <Text style={[stili.heroTitolo, { color: t.onAccent, fontFamily: Fonts?.sans }]}>
               {migliore.catena.nome} {migliore.negozio.zona}
-            </Testo>
-            <Testo colore="textSecondary">
-              Risparmi {euro(migliore.risparmio)} su {migliore.trovate} prodotti su {voci.length}
-            </Testo>
+            </Text>
+            <Text style={[stili.heroSotto, { color: t.onAccent, fontFamily: Fonts?.sans }]}>
+              {migliore.risparmio > 0
+                ? `Risparmi ${euro(migliore.risparmio)} · ${migliore.trovate}/${voci.length} prodotti in offerta · ${distanza(migliore.negozio.distanzaKm)}`
+                : `${migliore.trovate}/${voci.length} prodotti in offerta (${euro(migliore.totale)})`}
+            </Text>
           </View>
-          <Bottone
-            testo="Vedi il confronto tra negozi"
-            onPress={() => router.push('/confronto')}
-            icona={{ ios: 'chart.bar.fill', md: 'bar_chart' }}
-          />
-        </Card>
+          <View style={[stili.heroCta, { backgroundColor: t.sticker }]}>
+            <Text style={[stili.heroCtaTesto, { color: t.onSticker, fontFamily: Fonts?.sans }]}>
+              Confronta tutti i negozi →
+            </Text>
+          </View>
+        </Pressable>
       )}
 
       <View style={{ gap: Spacing.two }}>
@@ -55,7 +71,7 @@ export default function ListaScreen() {
           <Icona ios="cart" md="shopping_cart" size={32} colore="textSecondary" />
           <Testo variante="corpoForte">La lista è vuota</Testo>
           <Testo colore="textSecondary" style={{ textAlign: 'center' }}>
-            Cerca i prodotti che compri di solito e aggiungili da qui.
+            Aggiungi quello che compri di solito per trovare subito il supermercato più conveniente.
           </Testo>
           <Bottone testo="Cerca un prodotto" tipo="secondario" onPress={() => router.navigate('/cerca')} />
         </Card>
@@ -73,10 +89,17 @@ export default function ListaScreen() {
 
 function VoceRiga({ voce }: { voce: VoceLista }) {
   const { rimuovi, cambiaConfezioni } = useLista();
-  const p = voce.tipo === 'prodotto' ? prodotto(voce.prodottoId) : undefined;
-  const g = voce.tipo === 'gruppo' ? gruppo(voce.gruppoId) : undefined;
-  const titolo = p ? `${p.marca} ${p.nome}` : (g?.nome ?? '');
-  const dettaglio = p ? p.formato : `Qualsiasi marca · confronto al ${g?.unita === 'pz' ? 'pezzo' : g?.unita}`;
+  const { dati } = useCatalogo();
+  const p = voce.tipo === 'prodotto' ? prodotto(dati, voce.prodottoId) : undefined;
+  const g = voce.tipo === 'gruppo' ? gruppo(dati, voce.gruppoId) : gruppo(dati, p?.gruppoId ?? '');
+  const titolo = p
+    ? `${p.marca ? `${p.marca} ` : ''}${p.nome}`
+    : (g?.nome ?? (voce.tipo === 'prodotto' ? `Prodotto (${voce.prodottoId})` : `Categoria (${voce.gruppoId})`));
+  const dettaglio = p
+    ? p.formato
+    : g
+      ? `Qualsiasi marca · al ${g.unita === 'pz' ? 'pezzo' : g.unita}`
+      : 'Non in offerta questa settimana';
 
   const apri = () => {
     if (p) router.push({ pathname: '/prodotto/[id]', params: { id: p.id } });
@@ -85,7 +108,8 @@ function VoceRiga({ voce }: { voce: VoceLista }) {
   return (
     <Card>
       <Riga style={{ gap: Spacing.three }}>
-        <Pressable style={{ flex: 1, gap: Spacing.half }} onPress={apri} disabled={!p}>
+        <IconaCategoria categoria={g?.id ?? p?.gruppoId} size={38} />
+        <Pressable style={{ flex: 1, gap: 2 }} onPress={apri} disabled={!p}>
           <Testo variante="corpoForte">{titolo}</Testo>
           <Testo variante="piccolo" colore="textSecondary">
             {dettaglio}
@@ -118,5 +142,20 @@ function VoceRiga({ voce }: { voce: VoceLista }) {
 }
 
 const stili = StyleSheet.create({
+  hero: {
+    borderRadius: Radius.xl,
+    padding: 18,
+    gap: Spacing.three,
+  },
+  heroKicker: { fontSize: 11, fontWeight: '800', letterSpacing: 0.7, opacity: 0.85 },
+  heroTitolo: { fontSize: 22, lineHeight: 27, fontWeight: '800', letterSpacing: -0.4 },
+  heroSotto: { fontSize: 14, lineHeight: 19, fontWeight: '500', opacity: 0.92 },
+  heroCta: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: Radius.pill,
+  },
+  heroCtaTesto: { fontSize: 14, fontWeight: '800' },
   quantita: { minWidth: 24, textAlign: 'center', fontVariant: ['tabular-nums'] },
 });

@@ -1,10 +1,10 @@
-name: Backend
+name: Backend & Apps
 
 on:
   push:
-    paths: ["pipeline/**", "supabase/**", ".github/workflows/backend.yml"]
+    paths: ["pipeline/**", "supabase/**", "admin/**", "mobile/**", ".github/workflows/backend.yml"]
   pull_request:
-    paths: ["pipeline/**", "supabase/**", ".github/workflows/backend.yml"]
+    paths: ["pipeline/**", "supabase/**", "admin/**", "mobile/**", ".github/workflows/backend.yml"]
 
 jobs:
   pipeline:
@@ -38,3 +38,41 @@ jobs:
         run: command -v psql || (sudo apt-get update -q && sudo apt-get install -y -q postgresql-client)
       - name: Migrazioni, dati iniziali e test
         run: supabase/tests/esegui_test.sh
+
+  partner-api:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Test validazione Edge Function Partner
+        run: node --test supabase/functions/partner-offerte/validazione.test.mjs
+
+  admin:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: admin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm run build
+
+  mobile:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: EXPO_NO_TELEMETRY=1 npm run lint
