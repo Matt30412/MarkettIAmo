@@ -186,3 +186,23 @@ def test_tick_scarica_solo_tramite_il_connettore_della_catena():
     assert "host non ufficiale" in errori[1]
     assert "nessun connettore" in errori[2]
     assert chiamate == []  # nessuna richiesta verso host non ufficiali
+
+
+def test_despar_negozi_dallo_store_locator_ufficiale():
+    """Fixture = risposta reale di /SearchPdvs del 19/12/2026 per Monte di Procida."""
+    import json
+    from pathlib import Path
+
+    from pipeline.connettori.catene import ConnettoreDesparCentroSud, negozi_despar_da_json
+
+    dati = json.loads((Path(__file__).parent / "fixture" / "despar_searchpdvs_monte_di_procida.json").read_text())
+    negozi = negozi_despar_da_json(dati + [{"codice": "x"}])  # riga rotta: saltata
+    assert [n.id_esterno for n in negozi] == ["despar-3374", "despar-3372", "despar-3"]
+    assert negozi[0].comune == "Monte di Procida"
+    assert str(negozi[0].url_pagina).startswith("https://www.mydespar.it/pdv/")
+
+    url = "https://www.mydespar.it/SearchPdvs?lat=40.7975&lng=14.0495"
+    client, chiamate = _client("User-agent: *\nDisallow:\n", {url: httpx.Response(200, json=dati)})
+    vicini = ConnettoreDesparCentroSud(client=client, pausa=0).negozi_vicini(40.7975, 14.0495, raggio_km=4)
+    assert [n.comune for n in vicini] == ["Monte di Procida", "Bacoli"]  # Pozzuoli (5,9 km) escluso
+    assert chiamate[-1] == url
