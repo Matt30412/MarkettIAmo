@@ -46,7 +46,7 @@ export function offertaValidaPerNegozio(o: Offerta, n: Negozio): boolean {
   return o.zonaVolantinoId == null || n.zonaVolantinoId === o.zonaVolantinoId;
 }
 
-/** Il negozio più vicino all'utente per una catena (opzionalmente filtrato per zona volantino). */
+/** Il negozio più comodo per l'utente (più vicino, o meno fuori strada) per una catena (opzionalmente filtrato per zona volantino). */
 export function negozioPiuVicino(
   dati: DatiCatalogo,
   catenaId: string,
@@ -56,7 +56,9 @@ export function negozioPiuVicino(
   const compatibili =
     zonaVolantinoId != null ? dellaCatena.filter((n) => n.zonaVolantinoId === zonaVolantinoId) : dellaCatena;
   const pool = compatibili.length > 0 ? compatibili : dellaCatena;
-  const candidati = pool.map((n) => conDistanza(dati, n)).sort((a, b) => a.distanzaKm - b.distanzaKm);
+  // Sul tragitto conta la deviazione (il negozio sulla strada), altrimenti la distanza.
+  const comodita = (n: NegozioVicino) => n.deviazioneKm ?? n.distanzaKm;
+  const candidati = pool.map((n) => conDistanza(dati, n)).sort((a, b) => comodita(a) - comodita(b));
   return candidati[0];
 }
 

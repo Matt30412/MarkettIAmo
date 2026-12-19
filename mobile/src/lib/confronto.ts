@@ -16,8 +16,13 @@
  * Distanza
  * --------
  * Il costo del viaggio è `km stradali × costoKm`. I km stradali sono la distanza in linea d'aria
- * per `fattoreStrada` (1,3: valore tipico in zona urbana). Un negozio singolo costa andata e
- * ritorno; lo split costa casa → A → B → casa. Con `costoKm = 0` la distanza non conta.
+ * per `fattoreStrada` (1,3: valore tipico in zona urbana). Con `costoKm = 0` la distanza non conta.
+ *
+ * Il viaggio si misura da `dati.posizione` (partenza) a `dati.arrivo` (se manca, si torna alla
+ * partenza). Si conta solo la strada IN PIÙ rispetto ad andare dritti:
+ * - vicino a casa (partenza = arrivo): un negozio costa andata e ritorno, lo split casa → A → B → casa;
+ * - sul tragitto (es. lavoro → casa): un negozio sulla strada costa quasi zero, uno fuori mano la
+ *   deviazione; per lo split si sceglie l'ordine delle due fermate che allunga meno il giro.
  */
 import type { Catena, DatiCatalogo, Offerta, Prodotto, VoceLista } from '@/data/types';
 import {
@@ -48,6 +53,8 @@ export type OpzioniConfronto = {
   fattoreStrada?: number;
   /** Lo split si propone solo se fa risparmiare almeno questa cifra, viaggio incluso. */
   sogliaSplit?: number;
+  /** 1 = mai proporre la spesa divisa su due negozi. */
+  fermateMax?: 1 | 2;
   /** Quanti dei migliori negozi singoli considerare per le coppie (limita il calcolo). */
   candidatiSplit?: number;
   oggi?: Date;
@@ -58,6 +65,7 @@ export const OPZIONI_PREDEFINITE = {
   fattoreStrada: 1.3,
   sogliaSplit: 2,
   candidatiSplit: 40,
+  fermateMax: 2,
 } as const satisfies Partial<OpzioniConfronto>;
 
 /** Esito di una voce in un negozio. */
@@ -121,11 +129,16 @@ export type RisultatoConfronto = {
 
 type Parametri = { costoKm: number; fattoreStrada: number; sogliaSplit: number; candidatiSplit: number };
 
+type Coordinate = { lat: number; lng: number };
+/** Partenza e arrivo del giro: coincidono quando si fa la spesa vicino a casa. */
+type Giro = { da: Coordinate; a: Coordinate };
+
 type Contesto = {
   dati: DatiCatalogo;
   offerte: Offerta[];
   ammessi: Map<string, Set<string>>;
   zona: Map<string, Riferimento>;
+  giro: Giro;
 };
 
 export function confrontaLista(
@@ -145,19 +158,20 @@ export function confrontaLista(
   }
   const vociSenzaPrezzo = lista.filter((v) => !zona.has(v.id));
   const vociConPrezzo = lista.filter((v) => zona.has(v.id));
-  const ctx: Contesto = { dati, offerte, ammessi, zona };
+  const giro: Giro = { da: dati.posizione, a: dati.arrivo ?? dati.posizione };
+  const ctx: Contesto = { dati, offerte, ammessi, zona, giro };
 
   const piani = deduplica(
     dati.negozi.map((n) => {
-      const km = n.distanzaKm ?? distanzaKm(dati.posizione, n);
-      const negozio: NegozioVicino = { ...n, distanzaKm: km };
+      const negozio: NegozioVicino = { ...n, distanzaKm: distanzaKm(dati.posizione, n) };
       const offerteNegozio = offerte.filter((x) => offertaValidaPerNegozio(x, n));
       return { piano: pianoNegozio(ctx, negozio, offerteNegozio, vociConPrezzo, o), offerteNegozio };
     }),
   ).sort(ordinaPiani);
 
   const migliore = piani[0];
-  const split = migliore ? miglioreSplit(piani.slice(0, o.candidatiSplit), migliore, o) : undefined;
+  const split =
+    migliore && o.fermateMax > 1 ? miglioreSplit(piani.slice(0, o.candidatiSplit), migliore, giro, o) : undefined;
   return { negozi: piani, migliore, split, vociSenzaPrezzo };
 }
 
@@ -169,7 +183,7 @@ function pianoNegozio(
   o: Parametri,
 ): PianoNegozio {
   const righe = voci.map((voce) => rigaPerVoce(ctx, voce, offerteNegozio));
-  const km = arrotonda(2 * negozio.distanzaKm * o.fattoreStrada);
+  const km = arrotonda(kmInPiu(ctx.giro, [negozio]) * o.fattoreStrada);
   return riepiloga(
     {
       catena: trovaCatena(ctx.dati, negozio.catenaId) ?? { id: negozio.catenaId, nome: negozio.catenaId },
@@ -235,12 +249,13 @@ function rigaPerVoce(ctx: Contesto, voce: VoceLista, offerteNegozio: Offerta[]):
 function miglioreSplit(
   candidati: PianoNegozio[],
   migliore: PianoNegozio,
+  giro: Giro,
   o: Parametri,
 ): PianoSplit | undefined {
   let ottimo: Omit<PianoSplit, 'vantaggio'> | undefined;
   for (let i = 0; i < candidati.length; i++) {
     for (let j = i + 1; j < candidati.length; j++) {
-      const piano = valutaCoppia(candidati[i], candidati[j], o);
+      const piano = valutaCoppia(candidati[i], candidati[j], giro, o);
       if (piano && (!ottimo || piano.totaleConViaggio < ottimo.totaleConViaggio)) ottimo = piano;
     }
   }
@@ -252,11 +267,15 @@ function miglioreSplit(
 function valutaCoppia(
   a: PianoNegozio,
   b: PianoNegozio,
+  giro: Giro,
   o: Parametri,
 ): Omit<PianoSplit, 'vantaggio'> | undefined {
-  // casa→a→b→casa e casa→b→a→casa sono lo stesso anello (stessa lunghezza): come prima tappa
-  // mostriamo il negozio più vicino, che è il percorso più naturale.
-  const [primo, secondo] = a.negozio.distanzaKm <= b.negozio.distanzaKm ? [a, b] : [b, a];
+  // Si sceglie l'ordine delle fermate che allunga meno il giro. Vicino a casa i due ordini sono lo
+  // stesso anello (stessa lunghezza): allora come prima tappa mostriamo il negozio più vicino.
+  const ab = kmInPiu(giro, [a.negozio, b.negozio]);
+  const ba = kmInPiu(giro, [b.negozio, a.negozio]);
+  const [primo, secondo] =
+    Math.abs(ab - ba) > 1e-9 ? (ab < ba ? [a, b] : [b, a]) : a.negozio.distanzaKm <= b.negozio.distanzaKm ? [a, b] : [b, a];
   const righePrimo: RigaConfronto[] = [];
   const righeSecondo: RigaConfronto[] = [];
   primo.righe.forEach((rp, k) => {
@@ -267,8 +286,7 @@ function valutaCoppia(
   const conOfferta = (righe: RigaConfronto[]) => righe.some((r) => r.stato === 'offerta');
   if (!conOfferta(righePrimo) || !conOfferta(righeSecondo)) return undefined;
 
-  const tra = distanzaKm(primo.negozio, secondo.negozio);
-  const km = arrotonda((primo.negozio.distanzaKm + tra + secondo.negozio.distanzaKm) * o.fattoreStrada);
+  const km = arrotonda(Math.min(ab, ba) * o.fattoreStrada);
   const tappa1 = riepiloga(primo, righePrimo, 0, 0);
   const tappa2 = riepiloga(secondo, righeSecondo, 0, 0);
   const totale = arrotonda(tappa1.totale + tappa2.totale);
@@ -284,16 +302,29 @@ function valutaCoppia(
   };
 }
 
+/** Km in linea d'aria in più per fare le fermate rispetto ad andare dritti da `giro.da` a `giro.a`. */
+function kmInPiu(giro: Giro, fermate: Coordinate[]): number {
+  const punti = [giro.da, ...fermate, giro.a];
+  let totale = 0;
+  for (let i = 1; i < punti.length; i++) totale += distanzaKm(punti[i - 1], punti[i]);
+  return Math.max(0, totale - distanzaKm(giro.da, giro.a));
+}
+
 /**
  * Se più negozi della stessa catena hanno esattamente le stesse offerte (stessa zona volantino e
- * nessuna offerta diretta esclusiva), teniamo solo il più vicino: gli altri non sono mai migliori.
+ * nessuna offerta diretta esclusiva), teniamo solo il più comodo: gli altri non sono mai migliori.
  */
 function deduplica(voci: { piano: PianoNegozio; offerteNegozio: Offerta[] }[]): PianoNegozio[] {
   const perFirma = new Map<string, PianoNegozio>();
   for (const { piano, offerteNegozio } of voci) {
     const chiave = `${piano.catena.id}::${offerteNegozio.map((x) => x.id).sort().join(',')}`;
     const esistente = perFirma.get(chiave);
-    if (!esistente || piano.negozio.distanzaKm < esistente.negozio.distanzaKm) perFirma.set(chiave, piano);
+    // Il "più comodo": meno strada in più (conta sul tragitto), poi il più vicino.
+    const meglio =
+      !esistente ||
+      piano.km < esistente.km ||
+      (piano.km === esistente.km && piano.negozio.distanzaKm < esistente.negozio.distanzaKm);
+    if (meglio) perFirma.set(chiave, piano);
   }
   return [...perFirma.values()];
 }

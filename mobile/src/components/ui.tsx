@@ -111,11 +111,14 @@ export function Card({
   style,
   onPress,
   tono = 'surface',
+  etichetta,
 }: {
   children: ReactNode;
   style?: StyleProp<ViewStyle>;
   onPress?: PressableProps['onPress'];
   tono?: ThemeColor;
+  /** Cosa legge il lettore di schermo quando la card è toccabile. */
+  etichetta?: string;
 }) {
   const t = useTheme();
   const { schema } = useTema();
@@ -127,7 +130,11 @@ export function Card({
   ];
   if (!onPress) return <View style={base}>{children}</View>;
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [base, pressed && stili.premuto]}>
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={etichetta}
+      style={({ pressed }) => [base, pressed && stili.premuto]}>
       {children}
     </Pressable>
   );

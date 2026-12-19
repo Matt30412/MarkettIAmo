@@ -11,13 +11,15 @@ import { confrontaLista } from '@/lib/confronto';
 import { distanza, euro } from '@/lib/formato';
 import { useCatalogo } from '@/state/catalogo';
 import { useLista } from '@/state/lista';
+import { usePosizione } from '@/state/posizione';
 
 /** La lista dei prodotti abituali, con il negozio più conveniente della settimana. */
 export default function ListaScreen() {
   const t = useTheme();
-  const { voci, conCarta } = useLista();
-  const { dati } = useCatalogo();
-  const confronto = voci.length > 0 ? confrontaLista(dati, voci, { conCarta }) : undefined;
+  const { voci, conCarta, caricaEsempio } = useLista();
+  const { dati, modalita } = useCatalogo();
+  const { fermateMax, costoKm } = usePosizione();
+  const confronto = voci.length > 0 ? confrontaLista(dati, voci, { conCarta, fermateMax, costoKm }) : undefined;
   const migliore = confronto?.migliore;
 
   return (
@@ -35,6 +37,7 @@ export default function ListaScreen() {
       {migliore && migliore.trovate > 0 && (
         <Pressable
           onPress={() => router.push('/confronto')}
+          accessibilityRole="button"
           style={({ pressed }) => [
             stili.hero,
             { backgroundColor: t.accent },
@@ -76,6 +79,13 @@ export default function ListaScreen() {
             Aggiungi quello che compri di solito per trovare subito il supermercato più conveniente.
           </Testo>
           <Bottone testo="Cerca un prodotto" tipo="secondario" onPress={() => router.navigate('/cerca')} />
+          {modalita === 'demo' && (
+            <Pressable onPress={caricaEsempio} accessibilityRole="button" hitSlop={8}>
+              <Testo variante="piccoloForte" colore="accent">
+                Oppure prova con una spesa di esempio
+              </Testo>
+            </Pressable>
+          )}
         </Card>
       ) : (
         <Bottone

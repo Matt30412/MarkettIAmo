@@ -5,7 +5,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, type ReactNode, use, useEffect, useState } from 'react';
 
-import { LISTA_INIZIALE } from '@/data/mock';
+import { LISTA_ESEMPIO } from '@/data/mock';
 import type { VoceLista } from '@/data/types';
 
 const CHIAVE_VOCI = 'supermarkettiamo:lista_voci:v1';
@@ -25,6 +25,8 @@ type StatoLista = {
   /** Conta le offerte "solo con carta" nel confronto. */
   conCarta: boolean;
   setConCarta: (valore: boolean) => void;
+  /** Riempie la lista vuota con la spesa di esempio (solo con i dati demo, dove i prodotti esistono). */
+  caricaEsempio: () => void;
   pronta: boolean;
 };
 
@@ -33,7 +35,7 @@ const ListaContext = createContext<StatoLista | null>(null);
 let contatore = 100;
 
 export function ListaProvider({ children }: { children: ReactNode }) {
-  const [voci, setVoci] = useState<VoceLista[]>(LISTA_INIZIALE);
+  const [voci, setVoci] = useState<VoceLista[]>([]);
   const [conCarta, setConCartaState] = useState(false);
   const [pronta, setPronta] = useState(false);
 
@@ -105,8 +107,11 @@ export function ListaProvider({ children }: { children: ReactNode }) {
       attuali.map((v) => (v.id === id ? { ...v, confezioni: Math.max(1, Math.min(20, v.confezioni + delta)) } : v)),
     );
 
+  const caricaEsempio = () => setVoci((attuali) => (attuali.length > 0 ? attuali : LISTA_ESEMPIO));
+
   return (
-    <ListaContext value={{ voci, aggiungi, rimuovi, cambiaConfezioni, trova, conCarta, setConCarta, pronta }}>
+    <ListaContext
+      value={{ voci, aggiungi, rimuovi, cambiaConfezioni, trova, conCarta, setConCarta, caricaEsempio, pronta }}>
       {children}
     </ListaContext>
   );
