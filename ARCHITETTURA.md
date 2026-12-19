@@ -389,7 +389,26 @@ Il codice di oggi (`mobile/src/lib/confronto.ts`) resta: l'app scarica il pacche
 | Cambiare l'algoritmo | Aggiornamento OTA con EAS Update, minuti | Immediato |
 | Rischio | Versioni vecchie dell'app con logica vecchia | Nessuno |
 
-Il percorso a più tappe della v0.2 (provare tutte le combinazioni di 2–4 negozi) resta abbastanza leggero da girare sul telefono. Le **notifiche** della v0.2 invece richiedono che il server conosca la lista: si sincronizza `voci_lista` solo per chi le attiva, con consenso esplicito.
+**Totale per negozio e split su due negozi** (`mobile/src/lib/confronto.ts`, testato in `src/lib/__tests__/`):
+
+- per ogni voce si sceglie l'offerta migliore del negozio (prezzo al kg/litro per le voci "qualsiasi marca");
+- se il negozio non ha la voce in offerta, entra nel totale con il **prezzo pieno stimato della zona** (mediana dei prezzi barrati, altrimenti dei prezzi in offerta), segnato come stimato: sommare zero premierebbe il negozio con meno offerte;
+- le voci senza nessun prezzo in zona sono escluse da tutti i totali e mostrate a parte;
+- si ordina per `totale + viaggio`, con viaggio = km in linea d'aria × 1,3 × 0,25 €/km (andata e ritorno; per lo split casa → A → B → casa);
+- lo split prova tutte le coppie dei migliori 40 negozi (dopo aver tenuto il più vicino tra quelli della stessa catena con le stesse offerte) e si propone solo se batte il miglior negozio singolo di almeno 2 €, viaggio incluso.
+
+Il percorso a 3–4 tappe della v0.2 resta abbastanza leggero da girare sul telefono. Le **notifiche** della v0.2 invece richiedono che il server conosca la lista: si sincronizza `voci_lista` solo per chi le attiva, con consenso esplicito.
+
+### 5.5-bis Tracciamento del risparmio
+
+"Ho fatto la spesa qui" registra le righe comprate in offerta (le stimate no: non sappiamo quanto sono state pagate). Il risparmio di una riga è `prezzo di riferimento − prezzo pagato`, mai negativo, con il riferimento scelto in quest'ordine: prezzo barrato dell'offerta, mediana dei barrati dello stesso prodotto nella zona, mediana dei prezzi in offerta della zona.
+
+| | Dove | Note |
+| --- | --- | --- |
+| Spese e contatore del mese | Telefono (`mobile/src/state/risparmio.tsx`) | Funziona offline e in demo |
+| Sincronizzazione | RPC `registra_spesa(negozio, righe, quando, id_client)` | Il server rilegge prezzi e date dalle offerte pubblicate e **ricalcola** le cifre; `id_client` rende idempotenti i ritentativi; max 20 spese al giorno, fino a 7 giorni di ritardo |
+| Riepilogo | RPC `riepilogo_risparmio(mese)` | Mese del calendario di Roma, più il totale da sempre |
+| Privacy | Tabelle `spese` e `righe_spesa` con RLS | Ognuno legge e cancella solo le proprie; nessuna scrittura diretta, solo via RPC |
 
 ### 5.6 Cache
 

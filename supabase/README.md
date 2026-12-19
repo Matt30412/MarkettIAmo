@@ -5,6 +5,8 @@ Schema, regole di accesso e funzioni dell'API (vedi `ARCHITETTURA.md` §3–4).
 | File | Cosa contiene |
 | --- | --- |
 | `migrations/20261212000000_schema_iniziale.sql` | Tabelle, RLS, RPC `pacchetto_zona`, `segnala_errore`, `risolvi_segnalazione`, disclaimer |
+| `migrations/20261214000000_partner_api_e_admin.sql` | API partner, verifica identità, code di revisione del pannello admin |
+| `migrations/20261219000000_spese_e_risparmio.sql` | Spese registrate, `prezzo_riferimento`, `registra_spesa`, `riepilogo_risparmio` (contatore "hai risparmiato X €") |
 | `seed.sql` | Insegne e 28 negozi dell'area pilota Monte di Procida / Bacoli |
 | `tests/esegui_test.sh` | Avvia un Postgres temporaneo con PostGIS e verifica i requisiti fissi |
 
@@ -32,4 +34,9 @@ Esempio di chiamata dall'app:
 const { data } = await supabase.rpc('pacchetto_zona', { lat: 40.7975, lng: 14.0495, raggio_km: 10 });
 // data.disclaimer.testo, data.offerte[i].url_fonte, data.offerte[i].segnala_errore
 await supabase.rpc('segnala_errore', { p_offerta_id: 123, p_motivo: 'prezzo', p_nota: 'In negozio 0,99 €' });
+// "Ho fatto la spesa qui": il server ricalcola totale e risparmio dalle offerte pubblicate
+await supabase.rpc('registra_spesa', {
+  p_negozio_id: 2, p_righe: [{ offerta_id: 123, confezioni: 2 }], p_id_client: 's_abc',
+});
+const { data: mese } = await supabase.rpc('riepilogo_risparmio'); // { risparmio, totale, spese, risparmio_totale }
 ```

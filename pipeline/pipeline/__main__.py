@@ -1,5 +1,6 @@
 """Riga di comando della pipeline.
 
+    python -m pipeline connettori
     python -m pipeline negozi crai --lat 40.7975 --lng 14.0495 --raggio 10
     python -m pipeline scopri crai --lat 40.7975 --lng 14.0495 --raggio 10
     python -m pipeline estrai volantino.pdf --provider qwen-vl --verificatore glm-vl
@@ -15,11 +16,10 @@ import os
 import sys
 from datetime import date
 from pathlib import Path
+from collections.abc import Callable, Mapping
 from typing import Any
 
-import httpx
-
-from .connettori import REGISTRO
+from .connettori import REGISTRO, Connettore
 from .estrattori import REGISTRO_ESTRATTORI, crea_estrattore
 from .modelli import PaginaRenderizzata
 from .pdf_renderer import renderizza_pdf
@@ -34,9 +34,26 @@ def _parsa_data_opzionale(valore: str | None) -> date | None:
     return date.fromisoformat(valore)
 
 
+def _comando_elenco_connettori(_: argparse.Namespace) -> int:
+    for catena_id in sorted(REGISTRO):
+        s = REGISTRO[catena_id].scheda()
+        stato = "PRONTO" if s.pronto_per_produzione else s.stato.upper().replace("_", " ")
+        print(f"{catena_id:<8} {stato:<14} host: {', '.join(sorted(s.host_ammessi)) or '-'}")
+        print(f"         {s.note}")
+    return 0
+
+
 def _comando_connettore(a: argparse.Namespace) -> int:
-    connettore = REGISTRO[a.catena]()
-    negozi = connettore.negozi_vicini(a.lat, a.lng, a.raggio)  # type: ignore[attr-defined]
+    cls = REGISTRO[a.catena]
+    scheda = cls.scheda()
+    if not scheda.pronto_per_produzione:
+        print(
+            f"Attenzione: il connettore {a.catena} non è pronto per la produzione "
+            f"({scheda.stato}, termini d'uso letti: {scheda.termini_letti_il or 'no'}).",
+            file=sys.stderr,
+        )
+    connettore = cls()
+    negozi = connettore.negozi_vicini(a.lat, a.lng, a.raggio)
     if a.comando == "negozi":
         print(json.dumps([n.__dict__ for n in negozi], ensure_ascii=False, indent=2))
     else:
@@ -107,9 +124,15 @@ def esegui_tick(
     verificatore_provider: str | None = None,
     limite: int = 5,
     dpi: int = 200,
+    connettori: Mapping[str, Callable[[], Connettore]] = REGISTRO,
 ) -> dict[str, int]:
-    """Avanza di un passo i volantini presenti su Supabase secondo `stati.py`."""
+    """Avanza di un passo i volantini presenti su Supabase secondo `stati.py`.
+
+    I PDF si scaricano SEMPRE tramite il connettore della catena: così valgono anche qui gli host
+    ufficiali, robots.txt, le pause e il limite di dimensione.
+    """
     contatori = {"scaricati": 0, "letti": 0, "controllati": 0, "errori": 0}
+    istanze: dict[str, Connettore] = {}
 
     # 1. SCOPERTO -> SCARICATO -> PAGINE_PRONTE
     for vol in db.ottieni_volantini_per_stato(Stato.SCOPERTO, limite=limite):
@@ -127,10 +150,12 @@ def esegui_tick(
             contatori["errori"] += 1
             continue
         try:
-            with httpx.Client(timeout=60.0, follow_redirects=True) as http:
-                risp = http.get(url_pdf)
-                risp.raise_for_status()
-                pdf_bytes = risp.content
+            catena_id = str(vol.get("catena_id") or "")
+            if catena_id not in istanze:
+                if catena_id not in connettori:
+                    raise LookupError(f"nessun connettore per la catena {catena_id!r}")
+                istanze[catena_id] = connettori[catena_id]()
+            pdf_bytes = istanze[catena_id].scarica_pdf(url_pdf)
 
             hash_pdf = hashlib.sha256(pdf_bytes).hexdigest()
             stato_scaricato = avanza(Stato.SCOPERTO)
@@ -240,6 +265,8 @@ def _costruisci_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="pipeline")
     sub = p.add_subparsers(dest="comando", required=True)
 
+    sub.add_parser("connettori", help="stato delle fonti ufficiali di ogni catena")
+
     for cmd in ("negozi", "scopri"):
         sp = sub.add_parser(cmd)
         sp.add_argument("catena", choices=sorted(REGISTRO))
@@ -271,6 +298,8 @@ def _costruisci_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = _costruisci_parser()
     a = parser.parse_args(argv)
+    if a.comando == "connettori":
+        return _comando_elenco_connettori(a)
     if a.comando in ("negozi", "scopri"):
         return _comando_connettore(a)
     if a.comando == "estrai":

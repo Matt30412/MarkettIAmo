@@ -12,7 +12,6 @@ Da fare: leggere le date di validità (non sono nella pagina: vanno prese dal PD
 
 from __future__ import annotations
 
-import math
 from html.parser import HTMLParser
 
 from ..modelli import VolantinoScoperto
@@ -20,14 +19,6 @@ from .base import Connettore, NegozioCatena
 
 BASE = "https://crai.it"
 API_NEGOZI = f"{BASE}/api/store-locator/all?filters=[]"
-
-
-def distanza_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
-    r = 6371.0
-    p1, p2 = math.radians(lat1), math.radians(lat2)
-    dp, dl = p2 - p1, math.radians(lng2 - lng1)
-    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
-    return 2 * r * math.asin(math.sqrt(a))
 
 
 def negozi_da_json(dati: dict) -> list[NegozioCatena]:
@@ -105,13 +96,16 @@ def volantini_da_pagina(html: str, url_pagina: str) -> list[VolantinoScoperto]:
 
 class ConnettoreCrai(Connettore):
     catena_id = "crai"
+    host_ammessi = frozenset({"crai.it", "strapi.crai.it"})
+    stato_verifica = "verificato"
     termini_letti_il = None  # TODO: leggere i termini d'uso di crai.it prima di andare in produzione
+    note_fonte = (
+        "Verificato a mano il 12/12/2026: JSON negozi /api/store-locator/all, pagina negozio con "
+        "link 'Leggi il volantino' a PDF su strapi.crai.it. Volantino per singolo negozio."
+    )
 
     def negozi(self) -> list[NegozioCatena]:
         return negozi_da_json(self.get(API_NEGOZI).json())
-
-    def negozi_vicini(self, lat: float, lng: float, raggio_km: float = 10) -> list[NegozioCatena]:
-        return [n for n in self.negozi() if distanza_km(lat, lng, n.lat, n.lng) <= raggio_km]
 
     def scopri(self, negozi: list[NegozioCatena]) -> list[VolantinoScoperto]:
         volantini: list[VolantinoScoperto] = []
