@@ -48,11 +48,6 @@ export function RigaOfferta({ offerta }: { offerta: Offerta }) {
           </Testo>
           <Riga style={stili.metaRow}>
             <LinkFonte offerta={offerta} />
-            {offerta.soloConCarta && (
-              <Testo variante="piccoloForte" colore="card">
-                Con carta
-              </Testo>
-            )}
             <Testo variante="piccolo" colore="textSecondary">
               {validita(offerta.validaDal, offerta.validaAl)}
             </Testo>

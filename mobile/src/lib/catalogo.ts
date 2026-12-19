@@ -80,8 +80,9 @@ export function attiva(o: Offerta, oggi = new Date()): boolean {
   return o.validaAl >= inizioGiorno(oggi);
 }
 
+/** Le offerte valide oggi. Quelle solo con carta fedeltà non si mostrano mai, in nessuna schermata. */
 export function offerteAttive(dati: DatiCatalogo, oggi = new Date()): Offerta[] {
-  return dati.offerte.filter((o) => attiva(o, oggi));
+  return dati.offerte.filter((o) => attiva(o, oggi) && !o.soloConCarta);
 }
 
 export function offerteDelProdotto(dati: DatiCatalogo, prodottoId: string, oggi = new Date()): Offerta[] {

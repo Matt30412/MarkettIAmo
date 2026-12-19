@@ -185,7 +185,8 @@ const RIGHE: RigaVolantino[] = [
   ['ferrarelle-acqua', 'sole365', 2.99, 3.69, false, 'volantino', undefined, 8],
 ];
 
-export const OFFERTE: Offerta[] = RIGHE.map(
+/** Le righe "solo con carta" del volantino non si mostrano: l'app non propone offerte con carta fedeltà. */
+export const OFFERTE: Offerta[] = RIGHE.filter(([, , , , soloConCarta]) => !soloConCarta).map(
   ([prodottoId, catenaId, prezzo, prezzoPrima, soloConCarta, origine = 'volantino', negozioId, paginaVolantino]) => {
     const [dal, al] = VOLANTINI[catenaId];
     const catena = CATENE.find((c) => c.id === catenaId);

@@ -27,7 +27,7 @@ type Cerchio = { lat: number; lng: number; raggioKm: number };
 
 /** Margine aggiunto al cerchio scaricato: piccoli spostamenti non richiedono un nuovo download. */
 const MARGINE_KM = 5;
-const RAGGIO_MAX_KM = 50;
+const RAGGIO_MAX_KM = 25; // come il limite di pacchetto_zona sul server
 
 const CHIAVE_CACHE = 'supermarkettiamo:catalogo_cache:v1';
 const CHIAVE_DISCLAIMER = 'supermarkettiamo:disclaimer_versione:v1';
@@ -361,7 +361,8 @@ function mappaPacchettoZona(raw: PacchettoZonaRaw, cerchio: Cerchio): DatiCatalo
     formato: p.formato,
   }));
 
-  const offerte: Offerta[] = (raw.offerte ?? []).map((o) => {
+  // Niente offerte solo con carta fedeltà: scartate appena arrivano (anche il server le esclude).
+  const offerte: Offerta[] = (raw.offerte ?? []).filter((o) => !o.solo_con_carta).map((o) => {
     const catenaId = String(o.catena_id);
     const nomeCatena = mappaCatene.get(catenaId) ?? catenaId;
     const negozioId = o.negozio_id != null ? String(o.negozio_id) : null;
@@ -384,7 +385,7 @@ function mappaPacchettoZona(raw: PacchettoZonaRaw, cerchio: Cerchio): DatiCatalo
       origine,
       prezzo: Number(o.prezzo),
       prezzoPrima: o.prezzo_prima != null ? Number(o.prezzo_prima) : undefined,
-      soloConCarta: Boolean(o.solo_con_carta),
+      soloConCarta: false,
       condizioni: o.condizioni ?? null,
       validaDal: parseDataLocale(o.valida_dal),
       validaAl: parseDataLocale(o.valida_al),

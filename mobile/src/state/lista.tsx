@@ -1,5 +1,5 @@
 /**
- * Stato della lista dei prodotti abituali e delle preferenze dell'utente,
+ * Stato della lista dei prodotti abituali dell'utente,
  * persistito localmente tramite AsyncStorage.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -9,7 +9,6 @@ import { LISTA_ESEMPIO } from '@/data/mock';
 import type { VoceLista } from '@/data/types';
 
 const CHIAVE_VOCI = 'supermarkettiamo:lista_voci:v1';
-const CHIAVE_CARTA = 'supermarkettiamo:lista_con_carta:v1';
 
 type NuovaVoce =
   | { tipo: 'prodotto'; prodottoId: string; confezioni?: number }
@@ -22,9 +21,6 @@ type StatoLista = {
   cambiaConfezioni: (id: string, delta: number) => void;
   /** La voce della lista per questo prodotto o gruppo, se c'è. */
   trova: (filtro: { prodottoId?: string; gruppoId?: string }) => VoceLista | undefined;
-  /** Conta le offerte "solo con carta" nel confronto. */
-  conCarta: boolean;
-  setConCarta: (valore: boolean) => void;
   /** Riempie la lista vuota con la spesa di esempio (solo con i dati demo, dove i prodotti esistono). */
   caricaEsempio: () => void;
   pronta: boolean;
@@ -36,26 +32,21 @@ let contatore = 100;
 
 export function ListaProvider({ children }: { children: ReactNode }) {
   const [voci, setVoci] = useState<VoceLista[]>([]);
-  const [conCarta, setConCartaState] = useState(false);
   const [pronta, setPronta] = useState(false);
 
   useEffect(() => {
     let attiva = true;
     (async () => {
       try {
-        const [rawVoci, rawCarta] = await Promise.all([
-          AsyncStorage.getItem(CHIAVE_VOCI),
-          AsyncStorage.getItem(CHIAVE_CARTA),
-        ]);
+        const rawVoci = await AsyncStorage.getItem(CHIAVE_VOCI);
+        // Vecchia preferenza "includi offerte con carta": non esiste più.
+        AsyncStorage.removeItem('supermarkettiamo:lista_con_carta:v1').catch(() => {});
         if (!attiva) return;
         if (rawVoci) {
           const parsed = JSON.parse(rawVoci);
           if (Array.isArray(parsed)) {
             setVoci(parsed as VoceLista[]);
           }
-        }
-        if (rawCarta !== null) {
-          setConCartaState(rawCarta === 'true');
         }
       } catch {
         // Ignoriamo errori di lettura storage e usiamo lo stato iniziale.
@@ -72,15 +63,6 @@ export function ListaProvider({ children }: { children: ReactNode }) {
     if (!pronta) return;
     AsyncStorage.setItem(CHIAVE_VOCI, JSON.stringify(voci)).catch(() => {});
   }, [voci, pronta]);
-
-  useEffect(() => {
-    if (!pronta) return;
-    AsyncStorage.setItem(CHIAVE_CARTA, String(conCarta)).catch(() => {});
-  }, [conCarta, pronta]);
-
-  const setConCarta = (valore: boolean) => {
-    setConCartaState(valore);
-  };
 
   const trova: StatoLista['trova'] = ({ prodottoId, gruppoId }) =>
     voci.find((v) =>
@@ -111,7 +93,7 @@ export function ListaProvider({ children }: { children: ReactNode }) {
 
   return (
     <ListaContext
-      value={{ voci, aggiungi, rimuovi, cambiaConfezioni, trova, conCarta, setConCarta, caricaEsempio, pronta }}>
+      value={{ voci, aggiungi, rimuovi, cambiaConfezioni, trova, caricaEsempio, pronta }}>
       {children}
     </ListaContext>
   );

@@ -22,7 +22,7 @@ import { useTema } from '@/state/tema';
 export default function OfferteScreen() {
   const t = useTheme();
   const { schema, cambiaTema } = useTema();
-  const { voci, conCarta } = useLista();
+  const { voci } = useLista();
   const { dati, modalita, caricamento, errore, aggiorna } = useCatalogo();
   const { area, daScegliere, fermateMax, costoKm } = usePosizione();
   const sulTragitto = area.tipo === 'tragitto';
@@ -50,7 +50,7 @@ export default function OfferteScreen() {
   const altre = offerte.filter((o) => !tue.includes(o));
 
   const migliore =
-    voci.length > 0 ? confrontaLista(dati, voci, { conCarta, fermateMax, costoKm }).migliore : undefined;
+    voci.length > 0 ? confrontaLista(dati, voci, { fermateMax, costoKm }).migliore : undefined;
   const { mese } = useRisparmio();
 
   return (

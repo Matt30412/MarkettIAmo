@@ -83,12 +83,12 @@ describe('confronto sul tragitto', () => {
     const vicinoACasa = confrontaLista(
       datiPerArea(tutto, { tipo: 'vicino', centro: casa, raggioKm: 10 }),
       lista,
-      { conCarta: false, oggi: OGGI },
+      { oggi: OGGI },
     );
     const sulTragitto = confrontaLista(
       datiPerArea(tutto, { tipo: 'tragitto', partenza: lavoro, arrivo: casa, deviazioneMaxKm: 3 }),
       lista,
-      { conCarta: false, oggi: OGGI },
+      { oggi: OGGI },
     );
     const lontanoCasa = vicinoACasa.negozi.find((p) => p.catena.id === 'lontano')!;
     const lontanoTragitto = sulTragitto.negozi.find((p) => p.catena.id === 'lontano')!;
@@ -106,8 +106,8 @@ describe('confronto sul tragitto', () => {
       offerta({ catenaId: 'medio', prodottoId: 'caffe', prezzo: 1, prezzoPrima: 3.6 }),
       offerta({ catenaId: 'medio', prodottoId: 'spaghetti', prezzo: 2 }),
     ]);
-    const due = confrontaLista(dati, lista, { conCarta: false, oggi: OGGI, costoKm: 0 });
-    const una = confrontaLista(dati, lista, { conCarta: false, oggi: OGGI, costoKm: 0, fermateMax: 1 });
+    const due = confrontaLista(dati, lista, { oggi: OGGI, costoKm: 0 });
+    const una = confrontaLista(dati, lista, { oggi: OGGI, costoKm: 0, fermateMax: 1 });
     assert.ok(due.split);
     assert.equal(una.split, undefined);
   });
@@ -122,11 +122,25 @@ describe('confronto sul tragitto', () => {
       ]),
       { tipo: 'tragitto', partenza: lavoro, arrivo: casa, deviazioneMaxKm: 3 },
     );
-    const r = confrontaLista(dati, lista, { conCarta: false, oggi: OGGI });
+    const r = confrontaLista(dati, lista, { oggi: OGGI });
     assert.ok(r.split);
     // da lavoro (nord) verso casa (sud) si incontra prima "lontano" (40.845), poi "vicino" (40.8045)
     assert.equal(r.split.tappe[0].catena.id, 'lontano');
     assert.equal(r.split.km, 0);
+  });
+});
+
+describe('offerte con carta fedeltà', () => {
+  it("non arrivano mai alle schermate: l'area le toglie dal catalogo", () => {
+    const dati = datiPerArea(
+      catalogo([
+        offerta({ catenaId: 'vicino', prodottoId: 'spaghetti', prezzo: 0.5, soloConCarta: true }),
+        offerta({ catenaId: 'vicino', prodottoId: 'caffe', prezzo: 2 }),
+      ]),
+      { tipo: 'vicino', centro: casa, raggioKm: 10 },
+    );
+    assert.equal(dati.offerte.length, 1);
+    assert.ok(dati.offerte.every((o) => !o.soloConCarta));
   });
 });
 

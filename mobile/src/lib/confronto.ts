@@ -45,8 +45,6 @@ import {
 } from '@/lib/riferimento';
 
 export type OpzioniConfronto = {
-  /** Conta anche le offerte valide solo con la carta fedeltà. */
-  conCarta: boolean;
   /** Euro per km stradale (carburante + usura). 0 = ignora la distanza. */
   costoKm?: number;
   /** Rapporto km stradali / km in linea d'aria. */
@@ -144,10 +142,12 @@ type Contesto = {
 export function confrontaLista(
   dati: DatiCatalogo,
   lista: readonly VoceLista[],
-  opzioni: OpzioniConfronto,
+  opzioni: OpzioniConfronto = {},
 ): RisultatoConfronto {
   const o = { ...OPZIONI_PREDEFINITE, ...opzioni };
-  const offerte = offerteAttive(dati, o.oggi).filter((x) => o.conCarta || !x.soloConCarta);
+  // Le offerte solo con carta fedeltà non entrano mai (decisione di prodotto): filtro di sicurezza,
+  // il catalogo le ha già tolte all'origine.
+  const offerte = offerteAttive(dati, o.oggi).filter((x) => !x.soloConCarta);
 
   const ammessi = new Map(lista.map((v) => [v.id, prodottiAmmessi(dati, v)]));
   const zona = new Map<string, Riferimento>();

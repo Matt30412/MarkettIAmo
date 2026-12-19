@@ -16,10 +16,10 @@ import { usePosizione } from '@/state/posizione';
 /** La lista dei prodotti abituali, con il negozio più conveniente della settimana. */
 export default function ListaScreen() {
   const t = useTheme();
-  const { voci, conCarta, caricaEsempio } = useLista();
+  const { voci, caricaEsempio } = useLista();
   const { dati, modalita } = useCatalogo();
   const { fermateMax, costoKm } = usePosizione();
-  const confronto = voci.length > 0 ? confrontaLista(dati, voci, { conCarta, fermateMax, costoKm }) : undefined;
+  const confronto = voci.length > 0 ? confrontaLista(dati, voci, { fermateMax, costoKm }) : undefined;
   const migliore = confronto?.migliore;
 
   return (

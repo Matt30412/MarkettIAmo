@@ -29,8 +29,8 @@ export const RAGGIO_PREDEFINITO_KM = 10;
 export const DEVIAZIONI_KM = [2, 3, 5, 8] as const;
 export const DEVIAZIONE_PREDEFINITA_KM = 3;
 
-/** Il raggio massimo che chiediamo al server: oltre, il pacchetto diventa troppo pesante. */
-const RAGGIO_MAX_RICHIESTA_KM = 50;
+/** Il raggio massimo che il server accetta in `pacchetto_zona` (oltre lo taglia a 25 km). */
+const RAGGIO_MAX_RICHIESTA_KM = 25;
 
 /**
  * Comuni e quartieri dell'area pilota e dintorni, per chi non vuole attivare il GPS
@@ -104,8 +104,8 @@ export function cerchioCopre(
 
 /**
  * Il catalogo visto dall'area scelta: solo i negozi dentro l'area, con la distanza dalla partenza
- * (e la deviazione, sul tragitto), solo le offerte valide in almeno uno di quei negozi e solo le
- * catene presenti. Tutte le schermate e il confronto lavorano su questo.
+ * (e la deviazione, sul tragitto), solo le offerte valide in almeno uno di quei negozi (mai quelle
+ * solo con carta fedeltà) e solo le catene presenti. Tutte le schermate e il confronto lavorano su questo.
  */
 export function datiPerArea(dati: DatiCatalogo, area: Area): DatiCatalogo {
   const da = partenza(area);
@@ -117,7 +117,9 @@ export function datiPerArea(dati: DatiCatalogo, area: Area): DatiCatalogo {
       distanzaKm: distanzaKm(da, n),
       deviazioneKm: area.tipo === 'tragitto' ? deviazioneKm(da, a, n) : undefined,
     }));
-  const offerte = dati.offerte.filter((o) => negozi.some((n) => offertaValidaPerNegozio(o, n)));
+  const offerte = dati.offerte.filter(
+    (o) => !o.soloConCarta && negozi.some((n) => offertaValidaPerNegozio(o, n)),
+  );
   const conNegozi = new Set(negozi.map((n) => n.catenaId));
   return {
     ...dati,

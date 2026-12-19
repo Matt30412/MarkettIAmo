@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Switch, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
 import { LinkFonte } from '@/components/link-fonte';
 import { AvvisoDati, Badge, Bottone, Card, Icona, Riga, Schermata, Testo } from '@/components/ui';
@@ -20,12 +20,12 @@ import { useRisparmio } from '@/state/risparmio';
 /** "Quanto spendo e dove?": totale della lista per negozio e, se conviene, la spesa divisa in due. */
 export default function ConfrontoScreen() {
   const t = useTheme();
-  const { voci, conCarta, setConCarta } = useLista();
+  const { voci } = useLista();
   const { dati } = useCatalogo();
   const { area, fermateMax, costoKm } = usePosizione();
   const risultato = useMemo(
-    () => confrontaLista(dati, voci, { conCarta, fermateMax, costoKm }),
-    [dati, voci, conCarta, fermateMax, costoKm],
+    () => confrontaLista(dati, voci, { fermateMax, costoKm }),
+    [dati, voci, fermateMax, costoKm],
   );
   const sulTragitto = area.tipo === 'tragitto';
   const { migliore, split, vociSenzaPrezzo } = risultato;
@@ -70,20 +70,6 @@ export default function ConfrontoScreen() {
         </Riga>
       </Pressable>
 
-      <Card style={stili.interruttore}>
-        <View style={{ flex: 1, gap: 2 }}>
-          <Testo variante="corpoForte">Includi offerte con carta fedeltà</Testo>
-          <Testo variante="piccolo" colore="textSecondary">
-            Attiva se hai le carte dei supermercati della zona.
-          </Testo>
-        </View>
-        <Switch
-          value={conCarta}
-          onValueChange={setConCarta}
-          trackColor={{ true: t.accent, false: t.surfaceMuted }}
-          accessibilityLabel="Includi offerte con carta fedeltà"
-        />
-      </Card>
 
       <Card style={[stili.vincitore, { borderColor: t.accent }]}>
         <Badge testo="UN SOLO NEGOZIO: IL PIÙ CONVENIENTE" tipo="sticker" />
@@ -347,11 +333,6 @@ function DettaglioRighe({ righe, dati }: { righe: RigaConfronto[]; dati: DatiCat
             </Testo>
             <Riga style={{ flexWrap: 'wrap', gap: Spacing.two }}>
               {r.offerta && <LinkFonte offerta={r.offerta} />}
-              {r.offerta?.soloConCarta && (
-                <Testo variante="piccoloForte" colore="card">
-                  Con carta
-                </Testo>
-              )}
               {r.stato === 'stimata' && (
                 <Testo variante="piccolo" colore="textSecondary">
                   fuori volantino, prezzo stimato
@@ -384,7 +365,6 @@ function nomeVoce(dati: DatiCatalogo, voce: VoceLista): string {
 }
 
 const stili = StyleSheet.create({
-  interruttore: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three },
   vincitore: { gap: Spacing.three, borderWidth: 2 },
   tappa: { gap: Spacing.two, borderTopWidth: 1, paddingTop: Spacing.three },
   posizione: { width: 24, textAlign: 'center' },
