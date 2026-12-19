@@ -17,7 +17,8 @@ export default function ListaScreen() {
   const t = useTheme();
   const { voci, conCarta } = useLista();
   const { dati } = useCatalogo();
-  const migliore = voci.length > 0 ? confrontaLista(dati, voci, { conCarta })[0] : undefined;
+  const confronto = voci.length > 0 ? confrontaLista(dati, voci, { conCarta }) : undefined;
+  const migliore = confronto?.migliore;
 
   return (
     <Schermata conTab>
@@ -47,9 +48,10 @@ export default function ListaScreen() {
               {migliore.catena.nome} {migliore.negozio.zona}
             </Text>
             <Text style={[stili.heroSotto, { color: t.onAccent, fontFamily: Fonts?.sans }]}>
-              {migliore.risparmio > 0
-                ? `Risparmi ${euro(migliore.risparmio)} · ${migliore.trovate}/${voci.length} prodotti in offerta · ${distanza(migliore.negozio.distanzaKm)}`
-                : `${migliore.trovate}/${voci.length} prodotti in offerta (${euro(migliore.totale)})`}
+              {`Spendi ${euro(migliore.totale)} · ${migliore.trovate}/${voci.length} in offerta · ${distanza(migliore.negozio.distanzaKm)}`}
+              {confronto?.split
+                ? `\nDividendo tra ${confronto.split.tappe[0].catena.nome} e ${confronto.split.tappe[1].catena.nome} risparmi altri ${euro(confronto.split.vantaggio)}`
+                : ''}
             </Text>
           </View>
           <View style={[stili.heroCta, { backgroundColor: t.sticker }]}>

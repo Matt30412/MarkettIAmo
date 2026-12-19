@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { ContatoreRisparmio } from '@/components/contatore-risparmio';
 import { CardOffertaOrizzontale, RigaOfferta } from '@/components/riga-offerta';
 import { AvvisoDati, Badge, Chip, Icona, Riga, Schermata, Testo } from '@/components/ui';
 import { Fonts, Radius, Spacing } from '@/constants/theme';
@@ -12,6 +13,7 @@ import { confrontaLista } from '@/lib/confronto';
 import { distanza, euro } from '@/lib/formato';
 import { useCatalogo } from '@/state/catalogo';
 import { useLista } from '@/state/lista';
+import { useRisparmio } from '@/state/risparmio';
 import { useTema } from '@/state/tema';
 
 /** Home: le offerte della settimana, il risparmio migliore per la lista e i filtri catena. */
@@ -43,7 +45,8 @@ export default function OfferteScreen() {
     .filter((o, i, tutte) => tutte.findIndex((x) => x.id === o.id) === i);
   const altre = offerte.filter((o) => !tue.includes(o));
 
-  const migliore = voci.length > 0 ? confrontaLista(dati, voci, { conCarta })[0] : undefined;
+  const migliore = voci.length > 0 ? confrontaLista(dati, voci, { conCarta }).migliore : undefined;
+  const { mese } = useRisparmio();
 
   return (
     <Schermata
@@ -92,6 +95,8 @@ export default function OfferteScreen() {
         />
       )}
 
+      <ContatoreRisparmio riepilogo={mese} />
+
       {migliore && migliore.risparmio > 0 ? (
         <Pressable
           onPress={() => router.push('/confronto')}
@@ -108,8 +113,8 @@ export default function OfferteScreen() {
               Risparmi fino a {euro(migliore.risparmio)}
             </Text>
             <Text style={[stili.heroSotto, { color: t.onAccent, fontFamily: Fonts?.sans }]}>
-              {migliore.catena.nome} {migliore.negozio.zona} · {distanza(migliore.negozio.distanzaKm)} ·{' '}
-              {migliore.trovate}/{voci.length} prodotti della tua lista
+              {migliore.catena.nome} {migliore.negozio.zona} · {distanza(migliore.negozio.distanzaKm)} · lista a{' '}
+              {euro(migliore.totale)}
             </Text>
           </View>
           <View style={[stili.heroCta, { backgroundColor: t.sticker }]}>

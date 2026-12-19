@@ -237,7 +237,7 @@ function miglioreSplit(
   migliore: PianoNegozio,
   o: Parametri,
 ): PianoSplit | undefined {
-  let ottimo: PianoSplit | undefined;
+  let ottimo: Omit<PianoSplit, 'vantaggio'> | undefined;
   for (let i = 0; i < candidati.length; i++) {
     for (let j = i + 1; j < candidati.length; j++) {
       const piano = valutaCoppia(candidati[i], candidati[j], o);
