@@ -1,15 +1,14 @@
 /**
- * Stato della lista dei prodotti abituali e delle preferenze dell'utente,
+ * Stato della lista dei prodotti abituali dell'utente,
  * persistito localmente tramite AsyncStorage.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, type ReactNode, use, useEffect, useState } from 'react';
 
-import { LISTA_INIZIALE } from '@/data/mock';
+import { LISTA_ESEMPIO } from '@/data/mock';
 import type { VoceLista } from '@/data/types';
 
 const CHIAVE_VOCI = 'supermarkettiamo:lista_voci:v1';
-const CHIAVE_CARTA = 'supermarkettiamo:lista_con_carta:v1';
 
 type NuovaVoce =
   | { tipo: 'prodotto'; prodottoId: string; confezioni?: number }
@@ -22,9 +21,8 @@ type StatoLista = {
   cambiaConfezioni: (id: string, delta: number) => void;
   /** La voce della lista per questo prodotto o gruppo, se c'è. */
   trova: (filtro: { prodottoId?: string; gruppoId?: string }) => VoceLista | undefined;
-  /** Conta le offerte "solo con carta" nel confronto. */
-  conCarta: boolean;
-  setConCarta: (valore: boolean) => void;
+  /** Riempie la lista vuota con la spesa di esempio (solo con i dati demo, dove i prodotti esistono). */
+  caricaEsempio: () => void;
   pronta: boolean;
 };
 
@@ -33,27 +31,22 @@ const ListaContext = createContext<StatoLista | null>(null);
 let contatore = 100;
 
 export function ListaProvider({ children }: { children: ReactNode }) {
-  const [voci, setVoci] = useState<VoceLista[]>(LISTA_INIZIALE);
-  const [conCarta, setConCartaState] = useState(false);
+  const [voci, setVoci] = useState<VoceLista[]>([]);
   const [pronta, setPronta] = useState(false);
 
   useEffect(() => {
     let attiva = true;
     (async () => {
       try {
-        const [rawVoci, rawCarta] = await Promise.all([
-          AsyncStorage.getItem(CHIAVE_VOCI),
-          AsyncStorage.getItem(CHIAVE_CARTA),
-        ]);
+        const rawVoci = await AsyncStorage.getItem(CHIAVE_VOCI);
+        // Vecchia preferenza "includi offerte con carta": non esiste più.
+        AsyncStorage.removeItem('supermarkettiamo:lista_con_carta:v1').catch(() => {});
         if (!attiva) return;
         if (rawVoci) {
           const parsed = JSON.parse(rawVoci);
           if (Array.isArray(parsed)) {
             setVoci(parsed as VoceLista[]);
           }
-        }
-        if (rawCarta !== null) {
-          setConCartaState(rawCarta === 'true');
         }
       } catch {
         // Ignoriamo errori di lettura storage e usiamo lo stato iniziale.
@@ -70,15 +63,6 @@ export function ListaProvider({ children }: { children: ReactNode }) {
     if (!pronta) return;
     AsyncStorage.setItem(CHIAVE_VOCI, JSON.stringify(voci)).catch(() => {});
   }, [voci, pronta]);
-
-  useEffect(() => {
-    if (!pronta) return;
-    AsyncStorage.setItem(CHIAVE_CARTA, String(conCarta)).catch(() => {});
-  }, [conCarta, pronta]);
-
-  const setConCarta = (valore: boolean) => {
-    setConCartaState(valore);
-  };
 
   const trova: StatoLista['trova'] = ({ prodottoId, gruppoId }) =>
     voci.find((v) =>
@@ -105,8 +89,11 @@ export function ListaProvider({ children }: { children: ReactNode }) {
       attuali.map((v) => (v.id === id ? { ...v, confezioni: Math.max(1, Math.min(20, v.confezioni + delta)) } : v)),
     );
 
+  const caricaEsempio = () => setVoci((attuali) => (attuali.length > 0 ? attuali : LISTA_ESEMPIO));
+
   return (
-    <ListaContext value={{ voci, aggiungi, rimuovi, cambiaConfezioni, trova, conCarta, setConCarta, pronta }}>
+    <ListaContext
+      value={{ voci, aggiungi, rimuovi, cambiaConfezioni, trova, caricaEsempio, pronta }}>
       {children}
     </ListaContext>
   );

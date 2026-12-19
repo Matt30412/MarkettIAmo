@@ -78,7 +78,6 @@ export function FonteModal() {
             <Riga style={{ flexWrap: 'wrap', gap: Spacing.one }}>
               {percentuale && <Badge testo={percentuale} tipo="sticker" />}
               {offerta.origine === 'partner_api' && <Badge testo="Prezzo diretto" tipo="diretto" />}
-              {offerta.soloConCarta && <Badge testo="Solo con carta" tipo="carta" />}
               {offerta.paginaVolantino != null && (
                 <Badge testo={`Pagina ${offerta.paginaVolantino} del volantino`} tipo="neutro" />
               )}

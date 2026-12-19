@@ -190,7 +190,6 @@ function PrezzoNegozio({
               {offerta.condizioni}
             </Testo>
           )}
-          {offerta.soloConCarta && <Badge testo="Solo con carta fedeltà" tipo="carta" />}
         </View>
         <View style={{ alignItems: 'flex-end', gap: Spacing.half }}>
           <Testo variante="prezzoGrande">{euro(offerta.prezzo)}</Testo>

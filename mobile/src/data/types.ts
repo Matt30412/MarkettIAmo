@@ -35,7 +35,10 @@ export type Negozio = {
   zonaVolantinoId?: number | null;
   lat: number;
   lng: number;
+  /** Km in linea d'aria dal punto di partenza dell'utente. */
   distanzaKm?: number;
+  /** Solo in modalità tragitto: km stradali in più per passare da qui. */
+  deviazioneKm?: number;
 };
 
 /**
@@ -97,7 +100,12 @@ export type Disclaimer = {
 export type DatiCatalogo = {
   versione: number;
   generatoIl: string;
+  /** Punto di partenza dell'utente (GPS, indirizzo o comune). */
   posizione: { nome: string; lat: number; lng: number };
+  /** Solo in modalità tragitto: dove l'utente sta andando (es. casa). Assente = andata e ritorno. */
+  arrivo?: { nome: string; lat: number; lng: number };
+  /** Il cerchio scaricato dal server (per sapere quando riscaricare). Assente nei dati demo. */
+  cerchio?: { lat: number; lng: number; raggioKm: number };
   disclaimer: Disclaimer;
   catene: Catena[];
   negozi: Negozio[];

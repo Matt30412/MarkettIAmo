@@ -13,7 +13,7 @@ const lista: VoceLista[] = [
   { id: 'v-caffe', tipo: 'prodotto', prodottoId: 'caffe', confezioni: 1 },
 ];
 
-const base = { conCarta: false, oggi: OGGI };
+const base = { oggi: OGGI };
 
 describe('confrontaLista', () => {
   it('stima con il prezzo pieno di zona le voci che un negozio non ha in offerta', () => {
@@ -113,16 +113,16 @@ describe('confrontaLista', () => {
     assert.deepEqual(ids, ['n-vicino']);
   });
 
-  it('ignora le offerte con carta se l\'utente non la ha, e quelle scadute', () => {
+  it('ignora sempre le offerte solo con carta fedeltà, e quelle scadute', () => {
     const dati = catalogo([
       offerta({ catenaId: 'vicino', prodottoId: 'spaghetti', prezzo: 0.5, soloConCarta: true }),
       offerta({ catenaId: 'vicino', prodottoId: 'spaghetti', prezzo: 0.4, validaAl: new Date(2026, 11, 10) }),
       offerta({ catenaId: 'vicino', prodottoId: 'spaghetti', prezzo: 1 }),
     ]);
-    const senza = confrontaLista(dati, lista, base);
-    const con = confrontaLista(dati, lista, { ...base, conCarta: true });
-    assert.equal(senza.migliore?.righe[0].costo, 2);
-    assert.equal(con.migliore?.righe[0].costo, 1);
+    const r = confrontaLista(dati, lista, base);
+    // 2 confezioni a 1 €: né quella da 0,50 con carta né quella scaduta
+    assert.equal(r.migliore?.righe[0].costo, 2);
+    assert.ok(r.migliore?.righe.every((x) => !x.offerta?.soloConCarta));
   });
 
   it('per una voce "qualsiasi marca" sceglie il prezzo al kg più basso', () => {

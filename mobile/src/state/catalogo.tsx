@@ -4,7 +4,7 @@
  * accettazione versionata del disclaimer, segnalazione errori e fallback demo offline.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { createContext, type ReactNode, use, useCallback, useEffect, useState } from 'react';
+import { createContext, type ReactNode, use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { DATI_DEMO, DISCLAIMER_DEMO } from '@/data/mock';
 import type {
@@ -19,13 +19,15 @@ import type {
   Prodotto,
   UnitaConfronto,
 } from '@/data/types';
+import { cerchioCopre, cerchioRichiesta, datiPerArea } from '@/lib/posizione';
 import { assicuraSessioneAnonima, isSupabaseConfigured, supabase } from '@/lib/supabase';
+import { usePosizione } from '@/state/posizione';
 
-export const POSIZIONE_PILOTA = {
-  nome: 'Monte di Procida / Bacoli',
-  lat: 40.7975,
-  lng: 14.0495,
-} as const;
+type Cerchio = { lat: number; lng: number; raggioKm: number };
+
+/** Margine aggiunto al cerchio scaricato: piccoli spostamenti non richiedono un nuovo download. */
+const MARGINE_KM = 5;
+const RAGGIO_MAX_KM = 25; // come il limite di pacchetto_zona sul server
 
 const CHIAVE_CACHE = 'supermarkettiamo:catalogo_cache:v1';
 const CHIAVE_DISCLAIMER = 'supermarkettiamo:disclaimer_versione:v1';
@@ -46,6 +48,7 @@ export type EsitoSegnalazione = {
 };
 
 type StatoCatalogo = {
+  /** Il catalogo visto dall'area scelta dall'utente (raggio o tragitto). */
   dati: DatiCatalogo;
   modalita: ModalitaCatalogo;
   caricamento: boolean;
@@ -60,7 +63,16 @@ type StatoCatalogo = {
 const CatalogoContext = createContext<StatoCatalogo | null>(null);
 
 export function CatalogoProvider({ children }: { children: ReactNode }) {
-  const [dati, setDati] = useState<DatiCatalogo>(DATI_DEMO);
+  const { area, pronta: posizionePronta } = usePosizione();
+  const richiesta = useMemo(() => cerchioRichiesta(area), [area]);
+  const richiestaRef = useRef(richiesta);
+  const ultimoTentativo = useRef<string | null>(null);
+  useEffect(() => {
+    richiestaRef.current = richiesta;
+  }, [richiesta]);
+
+  const [grezzi, setDati] = useState<DatiCatalogo>(DATI_DEMO);
+  const dati = useMemo(() => datiPerArea(grezzi, area), [grezzi, area]);
   const [modalita, setModalita] = useState<ModalitaCatalogo>('demo');
   const [caricamento, setCaricamento] = useState<boolean>(isSupabaseConfigured);
   const [errore, setErrore] = useState<string | null>(null);
@@ -78,6 +90,7 @@ export function CatalogoProvider({ children }: { children: ReactNode }) {
 
     setCaricamento(true);
     setErrore(null);
+    const cerchio = richiestaRef.current;
 
     try {
       const { data: versioneRemota, error: erroreVersione } = await supabase.rpc('versione_dati');
@@ -87,21 +100,28 @@ export function CatalogoProvider({ children }: { children: ReactNode }) {
       if (
         cacheEsistente &&
         cacheEsistente.versione === versioneNum &&
-        stessoGiornoIso(cacheEsistente.generatoIl)
+        stessoGiornoIso(cacheEsistente.generatoIl) &&
+        copre(cacheEsistente, cerchio)
       ) {
         setDati(cacheEsistente);
         setModalita('live');
         return;
       }
 
+      // Al server mandiamo solo il centro arrotondato (~1 km) e il raggio, non la posizione esatta.
+      const scaricato: Cerchio = {
+        lat: Math.round(cerchio.lat * 100) / 100,
+        lng: Math.round(cerchio.lng * 100) / 100,
+        raggioKm: Math.min(Math.ceil(cerchio.raggioKm + MARGINE_KM), RAGGIO_MAX_KM),
+      };
       const { data: pacchetto, error: errorePacchetto } = await supabase.rpc('pacchetto_zona', {
-        lat: POSIZIONE_PILOTA.lat,
-        lng: POSIZIONE_PILOTA.lng,
-        raggio_km: 10,
+        lat: scaricato.lat,
+        lng: scaricato.lng,
+        raggio_km: scaricato.raggioKm,
       });
       if (errorePacchetto) throw errorePacchetto;
 
-      const mappato = mappaPacchettoZona(pacchetto as PacchettoZonaRaw, POSIZIONE_PILOTA);
+      const mappato = mappaPacchettoZona(pacchetto as PacchettoZonaRaw, scaricato);
       setDati(mappato);
       setModalita('live');
       await salvaCache(mappato);
@@ -121,6 +141,7 @@ export function CatalogoProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    if (!posizionePronta) return;
     let attivo = true;
     (async () => {
       const [cache, versioneSalvata] = await Promise.all([leggiCache(), leggiVersioneDisclaimer()]);
@@ -147,12 +168,24 @@ export function CatalogoProvider({ children }: { children: ReactNode }) {
     return () => {
       attivo = false;
     };
-  }, [sincronizzaDaSupabase]);
+    // Solo al primo avvio (dopo aver letto la posizione salvata): i cambi di area li segue l'effetto sotto.
+  }, [posizionePronta, sincronizzaDaSupabase]);
+
+  // L'utente ha cambiato area: se esce dal cerchio già scaricato, scarichiamo il nuovo.
+  useEffect(() => {
+    if (!posizionePronta || !isSupabaseConfigured || modalita === 'demo' || caricamento) return;
+    if (copre(grezzi, richiesta)) return;
+    // Un solo tentativo per area: se fallisce (offline) non riproviamo in loop, resta "Aggiorna".
+    const chiave = JSON.stringify(richiesta);
+    if (ultimoTentativo.current === chiave) return;
+    ultimoTentativo.current = chiave;
+    void sincronizzaDaSupabase(grezzi);
+  }, [richiesta, posizionePronta, grezzi, modalita, caricamento, sincronizzaDaSupabase]);
 
   const aggiorna = useCallback(async () => {
-    const cache = modalita === 'demo' ? null : dati;
+    const cache = modalita === 'demo' ? null : grezzi;
     await sincronizzaDaSupabase(cache);
-  }, [dati, modalita, sincronizzaDaSupabase]);
+  }, [grezzi, modalita, sincronizzaDaSupabase]);
 
   const accettaDisclaimer = useCallback(async () => {
     const versione = dati.disclaimer.versione;
@@ -288,10 +321,12 @@ type PacchettoZonaRaw = {
   }[] | null;
 };
 
-function mappaPacchettoZona(
-  raw: PacchettoZonaRaw,
-  posizione: { nome: string; lat: number; lng: number },
-): DatiCatalogo {
+/** I dati senza cerchio (demo) contengono già tutta la zona. */
+function copre(dati: DatiCatalogo, cerchio: Cerchio): boolean {
+  return !dati.cerchio || cerchioCopre(dati.cerchio, cerchio);
+}
+
+function mappaPacchettoZona(raw: PacchettoZonaRaw, cerchio: Cerchio): DatiCatalogo {
   const catene: Catena[] = (raw.catene ?? []).map((c) => ({
     id: String(c.id),
     nome: c.nome,
@@ -326,7 +361,8 @@ function mappaPacchettoZona(
     formato: p.formato,
   }));
 
-  const offerte: Offerta[] = (raw.offerte ?? []).map((o) => {
+  // Niente offerte solo con carta fedeltà: scartate appena arrivano (anche il server le esclude).
+  const offerte: Offerta[] = (raw.offerte ?? []).filter((o) => !o.solo_con_carta).map((o) => {
     const catenaId = String(o.catena_id);
     const nomeCatena = mappaCatene.get(catenaId) ?? catenaId;
     const negozioId = o.negozio_id != null ? String(o.negozio_id) : null;
@@ -349,7 +385,7 @@ function mappaPacchettoZona(
       origine,
       prezzo: Number(o.prezzo),
       prezzoPrima: o.prezzo_prima != null ? Number(o.prezzo_prima) : undefined,
-      soloConCarta: Boolean(o.solo_con_carta),
+      soloConCarta: false,
       condizioni: o.condizioni ?? null,
       validaDal: parseDataLocale(o.valida_dal),
       validaAl: parseDataLocale(o.valida_al),
@@ -367,7 +403,9 @@ function mappaPacchettoZona(
   return {
     versione: Number(raw.versione ?? 0),
     generatoIl: raw.generato_il ?? new Date().toISOString(),
-    posizione,
+    // Sostituita da `datiPerArea` con il punto scelto dall'utente.
+    posizione: { nome: 'Zona scaricata', lat: cerchio.lat, lng: cerchio.lng },
+    cerchio,
     disclaimer,
     catene,
     negozi,

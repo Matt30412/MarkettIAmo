@@ -5,6 +5,7 @@ import { FonteModal } from '@/components/fonte-modal';
 import { CatalogoProvider } from '@/state/catalogo';
 import { FonteProvider } from '@/state/fonte';
 import { ListaProvider } from '@/state/lista';
+import { PosizioneProvider } from '@/state/posizione';
 import { RisparmioProvider } from '@/state/risparmio';
 import { TemaProvider, useTema } from '@/state/tema';
 
@@ -25,6 +26,7 @@ function LayoutContenuto() {
 
   return (
     <ThemeProvider value={tema}>
+      <PosizioneProvider>
       <CatalogoProvider>
         <FonteProvider>
           <ListaProvider>
@@ -33,6 +35,7 @@ function LayoutContenuto() {
               <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
               <Stack.Screen name="prodotto/[id]" options={{ title: 'Prodotto' }} />
               <Stack.Screen name="confronto" options={{ title: 'Dove conviene' }} />
+              <Stack.Screen name="posizione" options={{ title: 'Posizione e percorso' }} />
             </Stack>
             <DisclaimerModal />
             <FonteModal />
@@ -40,6 +43,7 @@ function LayoutContenuto() {
           </ListaProvider>
         </FonteProvider>
       </CatalogoProvider>
+      </PosizioneProvider>
     </ThemeProvider>
   );
 }

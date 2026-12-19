@@ -49,7 +49,7 @@ describe('spese e riepilogo mensile', () => {
   ]);
 
   it('registra solo le righe comprate in offerta, con il loro risparmio', () => {
-    const piano = confrontaLista(dati, lista, { conCarta: false, oggi: OGGI }).negozi.find(
+    const piano = confrontaLista(dati, lista, { oggi: OGGI }).negozi.find(
       (p) => p.catena.id === 'vicino',
     )!;
     const spesa = spesaDaPiano(piano, OGGI, 's1')!;
@@ -61,7 +61,7 @@ describe('spese e riepilogo mensile', () => {
   });
 
   it('nessuna spesa se nel negozio non c\'era niente in offerta', () => {
-    const piano = confrontaLista(dati, lista, { conCarta: false, oggi: OGGI }).negozi.find(
+    const piano = confrontaLista(dati, lista, { oggi: OGGI }).negozi.find(
       (p) => p.catena.id === 'medio',
     )!;
     assert.equal(spesaDaPiano(piano, OGGI, 's2'), undefined);
