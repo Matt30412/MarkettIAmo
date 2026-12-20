@@ -35,7 +35,10 @@ export type Negozio = {
   zonaVolantinoId?: number | null;
   lat: number;
   lng: number;
+  /** Km in linea d'aria dal punto di partenza dell'utente. */
   distanzaKm?: number;
+  /** Solo in modalità tragitto: km stradali in più per passare da qui. */
+  deviazioneKm?: number;
 };
 
 /**
@@ -93,11 +96,29 @@ export type Disclaimer = {
   testo: string;
 };
 
+/**
+ * La zona scaricata dal server: esattamente l'area scelta nell'app (con un po' di margine), così il
+ * server restituisce solo i negozi giusti. Raggio → `pacchetto_zona`, tragitto → `pacchetto_tragitto`.
+ */
+export type ZonaScaricata =
+  | { tipo: 'vicino'; lat: number; lng: number; raggioKm: number }
+  | {
+      tipo: 'tragitto';
+      partenza: { lat: number; lng: number };
+      arrivo: { lat: number; lng: number };
+      deviazioneKm: number;
+    };
+
 /** Pacchetto completo del catalogo per una zona. */
 export type DatiCatalogo = {
   versione: number;
   generatoIl: string;
+  /** Punto di partenza dell'utente (GPS, indirizzo o comune). */
   posizione: { nome: string; lat: number; lng: number };
+  /** Solo in modalità tragitto: dove l'utente sta andando (es. casa). Assente = andata e ritorno. */
+  arrivo?: { nome: string; lat: number; lng: number };
+  /** La zona scaricata dal server (raggio o tragitto), per sapere quando riscaricare. Assente nei dati demo. */
+  zona?: ZonaScaricata;
   disclaimer: Disclaimer;
   catene: Catena[];
   negozi: Negozio[];

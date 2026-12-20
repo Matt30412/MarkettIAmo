@@ -10,6 +10,12 @@ import { IconaCategoria } from '@/lib/categorie-ui';
 import { distanza, euro, prezzoUnitario, sconto, validita } from '@/lib/formato';
 import { useCatalogo } from '@/state/catalogo';
 
+/** "Barilla Spaghetti n.5, 0,85 € da Decò, sconto 34%": testo per il lettore di schermo. */
+function etichettaOfferta(marca: string, nome: string, prezzo: number, catena: string, percentuale: string | null) {
+  const sconto = percentuale ? `, sconto ${percentuale.replace('−', '')}` : '';
+  return `${marca ? `${marca} ` : ''}${nome}, ${euro(prezzo)} da ${catena}${sconto}`;
+}
+
 /** Card verticale compatta e pulita per le offerte della settimana. */
 export function RigaOfferta({ offerta }: { offerta: Offerta }) {
   const { dati } = useCatalogo();
@@ -23,7 +29,9 @@ export function RigaOfferta({ offerta }: { offerta: Offerta }) {
   const percentuale = sconto(offerta.prezzo, offerta.prezzoPrima);
 
   return (
-    <Card onPress={() => router.push({ pathname: '/prodotto/[id]', params: { id: p.id } })}>
+    <Card
+      etichetta={etichettaOfferta(p.marca, p.nome, offerta.prezzo, nomeCatena, percentuale)}
+      onPress={() => router.push({ pathname: '/prodotto/[id]', params: { id: p.id } })}>
       <View style={stili.contenuto}>
         <IconaCategoria categoria={g?.id ?? p.gruppoId} size={42} />
         <View style={stili.testi}>
@@ -40,11 +48,6 @@ export function RigaOfferta({ offerta }: { offerta: Offerta }) {
           </Testo>
           <Riga style={stili.metaRow}>
             <LinkFonte offerta={offerta} />
-            {offerta.soloConCarta && (
-              <Testo variante="piccoloForte" colore="card">
-                Con carta
-              </Testo>
-            )}
             <Testo variante="piccolo" colore="textSecondary">
               {validita(offerta.validaDal, offerta.validaAl)}
             </Testo>
@@ -80,6 +83,7 @@ export function CardOffertaOrizzontale({ offerta }: { offerta: Offerta }) {
   return (
     <Card
       style={stili.cardOrizzontale}
+      etichetta={etichettaOfferta(p.marca, p.nome, offerta.prezzo, nomeCatena, percentuale)}
       onPress={() => router.push({ pathname: '/prodotto/[id]', params: { id: p.id } })}>
       <Riga style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <IconaCategoria categoria={g?.id ?? p.gruppoId} size={38} />

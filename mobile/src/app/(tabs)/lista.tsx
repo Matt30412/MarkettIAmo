@@ -11,13 +11,16 @@ import { confrontaLista } from '@/lib/confronto';
 import { distanza, euro } from '@/lib/formato';
 import { useCatalogo } from '@/state/catalogo';
 import { useLista } from '@/state/lista';
+import { usePosizione } from '@/state/posizione';
 
 /** La lista dei prodotti abituali, con il negozio più conveniente della settimana. */
 export default function ListaScreen() {
   const t = useTheme();
-  const { voci, conCarta } = useLista();
-  const { dati } = useCatalogo();
-  const migliore = voci.length > 0 ? confrontaLista(dati, voci, { conCarta })[0] : undefined;
+  const { voci, caricaEsempio } = useLista();
+  const { dati, modalita } = useCatalogo();
+  const { fermateMax, costoKm } = usePosizione();
+  const confronto = voci.length > 0 ? confrontaLista(dati, voci, { fermateMax, costoKm }) : undefined;
+  const migliore = confronto?.migliore;
 
   return (
     <Schermata conTab>
@@ -34,6 +37,7 @@ export default function ListaScreen() {
       {migliore && migliore.trovate > 0 && (
         <Pressable
           onPress={() => router.push('/confronto')}
+          accessibilityRole="button"
           style={({ pressed }) => [
             stili.hero,
             { backgroundColor: t.accent },
@@ -47,9 +51,10 @@ export default function ListaScreen() {
               {migliore.catena.nome} {migliore.negozio.zona}
             </Text>
             <Text style={[stili.heroSotto, { color: t.onAccent, fontFamily: Fonts?.sans }]}>
-              {migliore.risparmio > 0
-                ? `Risparmi ${euro(migliore.risparmio)} · ${migliore.trovate}/${voci.length} prodotti in offerta · ${distanza(migliore.negozio.distanzaKm)}`
-                : `${migliore.trovate}/${voci.length} prodotti in offerta (${euro(migliore.totale)})`}
+              {`Spendi ${euro(migliore.totale)} · ${migliore.trovate}/${voci.length} in offerta · ${distanza(migliore.negozio.distanzaKm)}`}
+              {confronto?.split
+                ? `\nDividendo tra ${confronto.split.tappe[0].catena.nome} e ${confronto.split.tappe[1].catena.nome} risparmi altri ${euro(confronto.split.vantaggio)}`
+                : ''}
             </Text>
           </View>
           <View style={[stili.heroCta, { backgroundColor: t.sticker }]}>
@@ -74,6 +79,13 @@ export default function ListaScreen() {
             Aggiungi quello che compri di solito per trovare subito il supermercato più conveniente.
           </Testo>
           <Bottone testo="Cerca un prodotto" tipo="secondario" onPress={() => router.navigate('/cerca')} />
+          {modalita === 'demo' && (
+            <Pressable onPress={caricaEsempio} accessibilityRole="button" hitSlop={8}>
+              <Testo variante="piccoloForte" colore="accent">
+                Oppure prova con una spesa di esempio
+              </Testo>
+            </Pressable>
+          )}
         </Card>
       ) : (
         <Bottone

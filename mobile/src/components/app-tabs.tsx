@@ -1,12 +1,12 @@
 import { NativeTabs } from 'expo-router/native-tabs';
-import { useColorScheme } from 'react-native';
 
-import { Colors } from '@/constants/theme';
+import { useTheme } from '@/hooks/use-theme';
 import { useLista } from '@/state/lista';
 
 /** Tab bar nativa (iOS e Android). La versione web è in app-tabs.web.tsx. */
 export default function AppTabs() {
-  const colors = Colors[useColorScheme() === 'dark' ? 'dark' : 'light'];
+  // I colori del tema scelto nell'app (anche quando differisce da quello di sistema).
+  const colors = useTheme();
   const { voci } = useLista();
 
   return (

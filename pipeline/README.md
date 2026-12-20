@@ -16,6 +16,9 @@ pytest -v
 ## Comandi CLI
 
 ```bash
+# Stato delle fonti ufficiali di tutte le catene dell'area pilota
+python -m pipeline connettori
+
 # Scoperta negozi e volantini ufficiali (es. Crai entro 10 km da Monte di Procida)
 python -m pipeline negozi crai
 python -m pipeline scopri crai
@@ -50,4 +53,7 @@ python -m pipeline tick --provider qwen-vl --verificatore glm-vl
 | `verifica.py` | Verifica a 3 livelli con secondo modello verificatore su check falliti o `confidenza < 0.85` | Pronto |
 | `supabase_client.py` | Client HTTPX sincrono verso PostgREST e Storage privato `volantini` | Pronto |
 | `stati.py` | Macchina a stati dei volantini | Pronto |
-| `connettori/crai.py` | Anagrafica negozi e link PDF ufficiali | Pronto |
+| `connettori/base.py` | Regole comuni: host ufficiali, robots.txt, pause, download PDF in streaming con limite | Pronto |
+| `connettori/crai.py` | Anagrafica negozi e link PDF ufficiali | Pronto (struttura verificata) |
+| `connettori/pagina_ufficiale.py` | Connettore generico "pagina ufficiale con link ai PDF" + date di validità dal titolo | Pronto |
+| `connettori/catene.py` | MD, Despar, Decò, Conad, DOK, Sisa, Sigma, Famila, Etè, Ennesi, Sole 365 | Da verificare con la rete: vedi `docs/connettori-area-pilota.md` |

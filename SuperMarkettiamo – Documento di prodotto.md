@@ -11,14 +11,24 @@ SuperMarkettiamo dice a chi fa la spesa dove comprare i propri prodotti abituali
 - **Promessa:** "Dimmi cosa compri di solito, ti dico dove e quanto risparmi questa settimana."
 - **Differenza rispetto alle app di volantini:** non mostrare volantini da sfogliare, ma confrontare il **singolo prodotto** e la **lista della spesa** tra negozi, con percorso consigliato.
 
+## Decisioni del 19 dicembre 2026
+
+Approvate da Matteo e già implementate (vedi `ARCHITETTURA.md` §5.5 e §5.5-bis):
+
+1. **Vendiamo un risparmio, non un'app di volantini.** La home mostra "A dicembre hai risparmiato X €". Il risparmio si conta quando l'utente tocca "Ho fatto la spesa qui": per ogni prodotto comprato in offerta è la differenza tra il prezzo di riferimento (prezzo barrato del volantino, altrimenti prezzo pieno medio della zona) e il prezzo pagato, mai negativa. Il server ricalcola le cifre, così il contatore è credibile.
+2. **La lista della spesa è al centro.** Per ogni negozio vicino l'app mostra quanto spendi per tutta la lista e, quando conviene davvero, la combinazione di due negozi ("da Decò 41 €, da MD 36 €, dividendo tra i due 33 €"). Il calcolo considera la strada (circa 0,25 € per km) e propone lo split solo se fa risparmiare almeno 2 € viaggio incluso. I prodotti che un negozio non ha in offerta entrano nel totale con un prezzo stimato, segnato come tale, così i totali sono confrontabili.
+3. **Conquistare una zona prima di allargarsi.** Obiettivo: coprire il 100% dei negozi di Monte di Procida, Bacoli e Pozzuoli prima di passare ad altre città. C'è un connettore per ognuna delle 12 insegne della zona, con lo stato della fonte ufficiale in `docs/connettori-area-pilota.md`.
+
+Non approvate per ora: raccolta di scontrini via foto in cambio di punti; ricavi da dati anonimi, offerte sponsorizzate e cashback.
+
 ## MVP e funzionalità future
 
 L'MVP proposto parte da Napoli con 5-6 catene grandi, per poi coprire tutte le insegne napoletane (vedi Piano di espansione), e risponde a una domanda: "dove conviene comprare questa settimana i miei prodotti?". Tutto il resto arriva dopo aver verificato che i dati dei volantini si possono raccogliere in modo affidabile.
 
 | Versione | Funzionalità | Perché qui |
 | --- | --- | --- |
-| **MVP (v0.1)** | Home con le offerte della settimana vicino a te, ricerca prodotto con prezzo per negozio, lista "prodotti abituali", negozio più conveniente per la lista intera, link alla mappa (Google/Apple Maps) | È il cuore dell'idea e mette alla prova la raccolta dati |
-| **v0.2** | Percorso a più tappe (dividere la lista tra 2-3 negozi se il risparmio supera il costo del giro), notifiche quando un prodotto abituale va in offerta | Richiede dati stabili e un algoritmo di ottimizzazione |
+| **MVP (v0.1)** | Home con le offerte della settimana vicino a te e il contatore del risparmio del mese, ricerca prodotto con prezzo per negozio, lista "prodotti abituali" con il totale per ogni negozio vicino e la miglior divisione tra 2 negozi, link alla mappa (Google/Apple Maps) | È il cuore dell'idea e mette alla prova la raccolta dati |
+| **v0.2** | Percorso a 3-4 tappe, notifiche quando un prodotto abituale va in offerta | Richiede dati stabili e la lista sincronizzata sul server |
 | **v0.3** | Carte fedeltà e buoni salvati con foto, offerte "solo con carta" calcolate nel confronto | Le offerte con carta sono molto diffuse nei volantini italiani (ipotesi da verificare) |
 | **Premium** | Ricette costruite sulle offerte della settimana, piano pasti, lista spesa generata dalla ricetta | Monetizzazione: abbonamento |
 
@@ -26,7 +36,7 @@ Scelte importanti per l'MVP:
 
 - **Solo prezzi in offerta.** I volantini contengono le promozioni, non il prezzo normale di scaffale. L'app potrà dire "qui è in offerta a X", non sempre "qui costa meno in assoluto". Va detto chiaramente all'utente.
 - **Prodotto "equivalente".** Serve decidere se confrontare lo stesso articolo (Barilla Spaghetti n.5 500 g) o la categoria (pasta 500 g, prezzo al kg). Proposta: entrambi, con prezzo al kg/litro come base.
-- **Percorso semplice all'inizio.** Nell'MVP basta indicare il negozio migliore e aprire la navigazione; l'ottimizzazione a più tappe è nella v0.2.
+- **Percorso semplice all'inizio.** Nell'MVP l'app indica il negozio migliore o la coppia di negozi migliore e apre la navigazione per ogni tappa; i giri con più di due tappe sono nella v0.2.
 
 ## Come ottenere i prezzi dei volantini
 

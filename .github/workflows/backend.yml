@@ -76,3 +76,4 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: EXPO_NO_TELEMETRY=1 npm run lint
+      - run: npm test

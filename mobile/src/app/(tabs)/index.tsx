@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { ContatoreRisparmio } from '@/components/contatore-risparmio';
 import { CardOffertaOrizzontale, RigaOfferta } from '@/components/riga-offerta';
 import { AvvisoDati, Badge, Chip, Icona, Riga, Schermata, Testo } from '@/components/ui';
 import { Fonts, Radius, Spacing } from '@/constants/theme';
@@ -10,16 +11,21 @@ import { useTheme } from '@/hooks/use-theme';
 import { offerteAttive, prezzoPerUnita, prodotto } from '@/lib/catalogo';
 import { confrontaLista } from '@/lib/confronto';
 import { distanza, euro } from '@/lib/formato';
+import { etichettaArea } from '@/lib/posizione';
 import { useCatalogo } from '@/state/catalogo';
 import { useLista } from '@/state/lista';
+import { usePosizione } from '@/state/posizione';
+import { useRisparmio } from '@/state/risparmio';
 import { useTema } from '@/state/tema';
 
 /** Home: le offerte della settimana, il risparmio migliore per la lista e i filtri catena. */
 export default function OfferteScreen() {
   const t = useTheme();
   const { schema, cambiaTema } = useTema();
-  const { voci, conCarta } = useLista();
+  const { voci } = useLista();
   const { dati, modalita, caricamento, errore, aggiorna } = useCatalogo();
+  const { area, daScegliere, fermateMax, costoKm } = usePosizione();
+  const sulTragitto = area.tipo === 'tragitto';
   const [catenaScelta, setCatenaScelta] = useState<string | null>(null);
 
   const catenaAttiva =
@@ -43,7 +49,9 @@ export default function OfferteScreen() {
     .filter((o, i, tutte) => tutte.findIndex((x) => x.id === o.id) === i);
   const altre = offerte.filter((o) => !tue.includes(o));
 
-  const migliore = voci.length > 0 ? confrontaLista(dati, voci, { conCarta })[0] : undefined;
+  const migliore =
+    voci.length > 0 ? confrontaLista(dati, voci, { fermateMax, costoKm }).migliore : undefined;
+  const { mese } = useRisparmio();
 
   return (
     <Schermata
@@ -78,12 +86,22 @@ export default function OfferteScreen() {
           </Riga>
         </Riga>
 
-        <View style={[stili.zonaPill, { backgroundColor: t.surfaceMuted }]}>
-          <Icona ios="location.fill" md="location_on" size={14} colore="accent" />
-          <Testo variante="piccoloForte" colore="textSecondary">
-            {dati.posizione.nome}
+        <Pressable
+          onPress={() => router.push('/posizione')}
+          accessibilityRole="button"
+          accessibilityLabel={`Zona: ${etichettaArea(area)}. Tocca per cambiare posizione o tragitto`}
+          style={({ pressed }) => [stili.zonaPill, { backgroundColor: t.surfaceMuted }, pressed && { opacity: 0.7 }]}>
+          <Icona
+            ios={sulTragitto ? 'car.fill' : 'location.fill'}
+            md={sulTragitto ? 'directions_car' : 'location_on'}
+            size={14}
+            colore="accent"
+          />
+          <Testo variante="piccoloForte" colore="textSecondary" numberOfLines={1} style={{ flexShrink: 1 }}>
+            {etichettaArea(area)}
           </Testo>
-        </View>
+          <Icona ios="chevron.down" md="expand_more" size={12} colore="textSecondary" />
+        </Pressable>
       </View>
 
       {errore && (
@@ -92,9 +110,32 @@ export default function OfferteScreen() {
         />
       )}
 
+      {daScegliere && (
+        <Pressable
+          onPress={() => router.push('/posizione')}
+          accessibilityRole="button"
+          style={({ pressed }) => [
+            stili.invito,
+            { backgroundColor: t.surface, borderColor: t.accent },
+            pressed && { opacity: 0.85 },
+          ]}>
+          <Icona ios="location.circle.fill" md="my_location" size={28} colore="accent" />
+          <View style={{ flex: 1, gap: 2 }}>
+            <Testo variante="corpoForte">Dove fai la spesa?</Testo>
+            <Testo variante="piccolo" colore="textSecondary">
+              Attiva il GPS, scrivi un indirizzo o imposta il tragitto lavoro → casa.
+            </Testo>
+          </View>
+          <Icona ios="chevron.right" md="chevron_right" size={16} colore="textSecondary" />
+        </Pressable>
+      )}
+
+      <ContatoreRisparmio riepilogo={mese} />
+
       {migliore && migliore.risparmio > 0 ? (
         <Pressable
           onPress={() => router.push('/confronto')}
+          accessibilityRole="button"
           style={({ pressed }) => [
             stili.hero,
             { backgroundColor: t.accent },
@@ -102,14 +143,18 @@ export default function OfferteScreen() {
           ]}>
           <View style={stili.heroTop}>
             <Text style={[stili.heroKicker, { color: t.onAccent, fontFamily: Fonts?.sans }]}>
-              MIGLIOR SPESA DELLA SETTIMANA
+              {sulTragitto ? 'FERMATI QUI SULLA STRADA' : 'QUESTA SETTIMANA CONVIENE'}
             </Text>
             <Text style={[stili.heroTitolo, { color: t.onAccent, fontFamily: Fonts?.sans }]}>
-              Risparmi fino a {euro(migliore.risparmio)}
+              {migliore.catena.nome} {migliore.negozio.zona}
             </Text>
             <Text style={[stili.heroSotto, { color: t.onAccent, fontFamily: Fonts?.sans }]}>
-              {migliore.catena.nome} {migliore.negozio.zona} · {distanza(migliore.negozio.distanzaKm)} ·{' '}
-              {migliore.trovate}/{voci.length} prodotti della tua lista
+              {`La tua lista a ${euro(migliore.totale)}, con ${euro(migliore.risparmio)} di sconti · `}
+              {migliore.negozio.deviazioneKm !== undefined
+                ? migliore.negozio.deviazioneKm < 0.3
+                  ? 'sulla tua strada'
+                  : `+${distanza(migliore.negozio.deviazioneKm)} di deviazione`
+                : distanza(migliore.negozio.distanzaKm)}
             </Text>
           </View>
           <View style={[stili.heroCta, { backgroundColor: t.sticker }]}>
@@ -122,6 +167,7 @@ export default function OfferteScreen() {
         voci.length === 0 && (
           <Pressable
             onPress={() => router.navigate('/cerca')}
+            accessibilityRole="button"
             style={({ pressed }) => [
               stili.hero,
               { backgroundColor: t.accent },
@@ -195,7 +241,9 @@ export default function OfferteScreen() {
         {altre.length === 0 && (
           <Testo colore="textSecondary">
             {offerte.length === 0
-              ? 'Nessuna offerta attiva al momento per questa zona.'
+              ? sulTragitto
+                ? 'Nessuna offerta lungo questo tragitto. Prova ad accettare una deviazione più lunga.'
+                : 'Nessuna offerta in questo raggio. Prova ad allargarlo dalla posizione in alto.'
               : "Nessun'altra offerta per questa catena."}
           </Testo>
         )}
@@ -220,10 +268,19 @@ const stili = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  invito: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.three,
+    padding: Spacing.three,
+    borderRadius: Radius.large,
+    borderWidth: 1.5,
+  },
   zonaPill: {
     flexDirection: 'row',
     alignItems: 'center',
     alignSelf: 'flex-start',
+    maxWidth: '100%',
     gap: 6,
     paddingHorizontal: 10,
     paddingVertical: 5,
