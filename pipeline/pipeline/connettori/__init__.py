@@ -7,11 +7,19 @@ Regole valide per tutti:
 - non si salvano né si pubblicano immagini: il PDF resta nello Storage privato.
 """
 
-from .base import Connettore, RobotsVieta
+from .base import Connettore, IndirizzoNonConsentito, NonUnPdf, RispostaTroppoGrande, RobotsVieta
 from .crai import ConnettoreCrai
 
 REGISTRO: dict[str, type[Connettore]] = {
     ConnettoreCrai.catena_id: ConnettoreCrai,
 }
 
-__all__ = ["REGISTRO", "Connettore", "ConnettoreCrai", "RobotsVieta"]
+__all__ = [
+    "REGISTRO",
+    "Connettore",
+    "ConnettoreCrai",
+    "IndirizzoNonConsentito",
+    "NonUnPdf",
+    "RispostaTroppoGrande",
+    "RobotsVieta",
+]

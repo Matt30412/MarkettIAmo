@@ -21,7 +21,7 @@ StatoRigaEstratta = Literal["da_controllare", "da_rivedere", "approvata", "scart
 
 def _solo_https(url: HttpUrl) -> HttpUrl:
     if url.scheme != "https":
-        raise ValueError("il link alla fonte deve essere https")
+        raise ValueError("il link deve essere https")
     return url
 
 
@@ -37,6 +37,7 @@ class VolantinoScoperto(BaseModel):
     valido_al: date | None = None
 
     _https = field_validator("url_fonte")(_solo_https)
+    _pdf_https = field_validator("url_pdf")(lambda u: u if u is None else _solo_https(u))
 
 
 class PaginaRenderizzata(BaseModel):

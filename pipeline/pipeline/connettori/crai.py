@@ -105,6 +105,7 @@ def volantini_da_pagina(html: str, url_pagina: str) -> list[VolantinoScoperto]:
 
 class ConnettoreCrai(Connettore):
     catena_id = "crai"
+    domini = ("crai.it",)  # crai.it e strapi.crai.it (PDF dei volantini)
     termini_letti_il = None  # TODO: leggere i termini d'uso di crai.it prima di andare in produzione
 
     def negozi(self) -> list[NegozioCatena]:

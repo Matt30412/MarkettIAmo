@@ -1,0 +1,16 @@
+# Aggiornamenti automatici delle dipendenze (anche di sicurezza), una volta a settimana.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /pipeline
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: npm
+    directory: /mobile
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5

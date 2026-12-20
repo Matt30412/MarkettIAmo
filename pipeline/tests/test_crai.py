@@ -1,8 +1,16 @@
 import httpx
 import pytest
+from pydantic import ValidationError
 
-from pipeline.connettori import ConnettoreCrai, RobotsVieta
+from pipeline.connettori import (
+    ConnettoreCrai,
+    IndirizzoNonConsentito,
+    NonUnPdf,
+    RispostaTroppoGrande,
+    RobotsVieta,
+)
 from pipeline.connettori.crai import negozi_da_json, volantini_da_pagina
+from pipeline.modelli import VolantinoScoperto
 
 PAGINA = "https://crai.it/negozi-e-volantini/6240-crai-extra-flli-scotto"
 # Struttura ridotta della pagina reale (12/12/2026)
@@ -61,5 +69,98 @@ def test_scopri_solo_negozi_vicini():
 
 def test_rispetta_robots_txt():
     c = _connettore("User-Agent: *\nDisallow: /\n")
+    with pytest.raises(RobotsVieta):
+        c.negozi()
+
+
+# --- sicurezza dei download -----------------------------------------------------------------
+
+PDF = b"%PDF-1.7\n...contenuto del volantino..."
+
+
+def _connettore_con(risposte) -> ConnettoreCrai:
+    def gestore(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-Agent: *\nDisallow: /*?_rsc=\n")
+        return risposte(req)
+
+    return ConnettoreCrai(client=httpx.Client(transport=httpx.MockTransport(gestore)), pausa=0)
+
+
+def _volantino(url_pdf: str) -> VolantinoScoperto:
+    return VolantinoScoperto(catena_id="crai", url_fonte=PAGINA, url_pdf=url_pdf)
+
+
+def test_scarica_pdf_dal_dominio_ufficiale():
+    c = _connettore_con(lambda req: httpx.Response(200, content=PDF))
+    assert c.scarica(_volantino("https://strapi.crai.it/uploads/v.pdf")) == PDF
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://evil.example/v.pdf",          # altro dominio
+        "https://crai.it.evil.example/v.pdf",  # dominio che "inizia come" crai.it
+        "https://evilcrai.it/v.pdf",           # dominio che "finisce come" crai.it
+        "https://crai.it:8443/v.pdf",          # porta non standard
+    ],
+)
+def test_rifiuta_domini_non_ufficiali(url):
+    c = _connettore_con(lambda req: httpx.Response(200, content=PDF))
+    with pytest.raises(IndirizzoNonConsentito):
+        c.scarica(_volantino(url))
+
+
+def test_url_pdf_deve_essere_https():
+    with pytest.raises(ValidationError):
+        _volantino("http://strapi.crai.it/uploads/v.pdf")
+
+
+def test_redirect_verso_altro_dominio_rifiutato():
+    def risposte(req):
+        if req.url.host == "strapi.crai.it":
+            return httpx.Response(302, headers={"location": "http://169.254.169.254/latest/meta-data/"})
+        return httpx.Response(200, content=PDF)
+
+    c = _connettore_con(risposte)
+    with pytest.raises(IndirizzoNonConsentito):
+        c.scarica(_volantino("https://strapi.crai.it/uploads/v.pdf"))
+
+
+def test_redirect_nello_stesso_dominio_seguito():
+    def risposte(req):
+        if req.url.path == "/vecchio.pdf":
+            return httpx.Response(301, headers={"location": "/uploads/nuovo.pdf"})
+        return httpx.Response(200, content=PDF)
+
+    c = _connettore_con(risposte)
+    assert c.scarica(_volantino("https://strapi.crai.it/vecchio.pdf")) == PDF
+
+
+def test_troppi_redirect():
+    c = _connettore_con(lambda req: httpx.Response(302, headers={"location": "/giro.pdf"}))
+    with pytest.raises(httpx.TooManyRedirects):
+        c.scarica(_volantino("https://strapi.crai.it/giro.pdf"))
+
+
+def test_rifiuta_file_troppo_grande():
+    c = _connettore_con(lambda req: httpx.Response(200, content=PDF + b"x" * 2000))
+    with pytest.raises(RispostaTroppoGrande):
+        c.get("https://strapi.crai.it/uploads/v.pdf", max_byte=1000)
+
+
+def test_rifiuta_file_che_non_e_un_pdf():
+    c = _connettore_con(lambda req: httpx.Response(200, content=b"<html>non un pdf</html>"))
+    with pytest.raises(NonUnPdf):
+        c.scarica(_volantino("https://strapi.crai.it/uploads/v.pdf"))
+
+
+def test_robots_in_errore_vieta_tutto():
+    def gestore(req):
+        if req.url.path == "/robots.txt":
+            return httpx.Response(503)
+        return httpx.Response(200, json=JSON)
+
+    c = ConnettoreCrai(client=httpx.Client(transport=httpx.MockTransport(gestore)), pausa=0)
     with pytest.raises(RobotsVieta):
         c.negozi()
