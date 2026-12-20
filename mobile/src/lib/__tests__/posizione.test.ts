@@ -7,12 +7,16 @@ import { confrontaLista } from '@/lib/confronto';
 import {
   type Area,
   cerchioCopre,
-  cerchioRichiesta,
   datiPerArea,
   deviazioneKm,
   type Punto,
+  tragittoTroppoLungo,
   urlPercorso,
+  zonaCopre,
+  zonaDaScaricare,
+  zonaRichiesta,
 } from '@/lib/posizione';
+import { distanzaKm } from '@/lib/catalogo';
 
 import { catalogo, OGGI, offerta } from './fixture';
 
@@ -68,12 +72,39 @@ describe('area di ricerca', () => {
     assert.ok(deviazioneKm(lavoro, casa, { lat: 40.82, lng: 14.08 }) > 1);
   });
 
-  it('il cerchio da scaricare copre tutto il corridoio del tragitto', () => {
-    const area: Area = { tipo: 'tragitto', partenza: lavoro, arrivo: casa, deviazioneMaxKm: 3 };
-    const c = cerchioRichiesta(area);
-    assert.ok(c.raggioKm >= 5.6 / 2 + 3);
+  it('al server chiede il tragitto vero, arrotondato a ~100 m, con un po\' di margine', () => {
+    const area: Area = { tipo: 'tragitto', partenza: { ...lavoro, lat: 40.85037 }, arrivo: casa, deviazioneMaxKm: 3 };
+    const z = zonaDaScaricare(zonaRichiesta(area));
+    assert.equal(z.tipo, 'tragitto');
+    if (z.tipo !== 'tragitto') return;
+    assert.deepEqual(z.partenza, { lat: 40.85, lng: 14.05 });
+    assert.equal(z.deviazioneKm, 5);
+    // La zona scaricata copre la richiesta e piccoli spostamenti, non un altro tragitto.
+    assert.ok(zonaCopre(z, zonaRichiesta(area)));
+    assert.ok(zonaCopre(z, zonaRichiesta({ ...area, partenza: { ...lavoro, lat: 40.852 } })));
+    assert.ok(!zonaCopre(z, zonaRichiesta({ ...area, partenza: { ...lavoro, lat: 40.9 } })));
+    assert.ok(!zonaCopre(z, zonaRichiesta({ tipo: 'vicino', centro: casa, raggioKm: 10 })));
+  });
+
+  it('un cerchio grande già scaricato copre anche un tragitto corto al suo interno', () => {
+    const cerchio = zonaDaScaricare(zonaRichiesta({ tipo: 'vicino', centro: casa, raggioKm: 20 }));
+    const tragitto = zonaRichiesta({ tipo: 'tragitto', partenza: lavoro, arrivo: casa, deviazioneMaxKm: 3 });
+    assert.ok(zonaCopre(cerchio, tragitto));
     assert.ok(cerchioCopre({ lat: 40.8, lng: 14.05, raggioKm: 20 }, { lat: 40.81, lng: 14.05, raggioKm: 5 }));
     assert.ok(!cerchioCopre({ lat: 40.8, lng: 14.05, raggioKm: 10 }, { lat: 40.85, lng: 14.05, raggioKm: 10 }));
+  });
+
+  it('avvisa se il tragitto supera i 100 km che il server accetta', () => {
+    const roma: Punto = { nome: 'Roma', lat: 41.9028, lng: 12.4964, fonte: 'comune' };
+    assert.ok(tragittoTroppoLungo({ tipo: 'tragitto', partenza: casa, arrivo: roma, deviazioneMaxKm: 3 }));
+    assert.ok(!tragittoTroppoLungo({ tipo: 'tragitto', partenza: casa, arrivo: lavoro, deviazioneMaxKm: 3 }));
+  });
+
+  it('distanza geodetica WGS84 come PostGIS', () => {
+    // Valori di riferimento calcolati con PostGIS: st_distance(geography) / 1000.
+    assert.ok(Math.abs(distanzaKm({ lat: 40.7978, lng: 14.0497 }, { lat: 40.8268, lng: 14.1935 }) - 12.55302711929) < 0.001);
+    assert.ok(Math.abs(distanzaKm({ lat: 40.8518, lng: 14.2681 }, { lat: 41.9028, lng: 12.4964 }) - 188.64757090139) < 0.001);
+    assert.equal(distanzaKm(casa, casa), 0);
   });
 });
 

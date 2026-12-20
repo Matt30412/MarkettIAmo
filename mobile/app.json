@@ -7,7 +7,15 @@
     "icon": "./assets/images/icon.png",
     "scheme": "supermarkettiamo",
     "userInterfaceStyle": "automatic",
+    "ios": {
+      "bundleIdentifier": "it.supermarkettiamo.app",
+      "supportsTablet": false,
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
     "android": {
+      "package": "it.supermarkettiamo.app",
       "adaptiveIcon": {
         "backgroundColor": "#117A4B",
         "foregroundImage": "./assets/images/android-icon-foreground.png",

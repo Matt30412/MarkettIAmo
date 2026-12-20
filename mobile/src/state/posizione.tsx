@@ -2,14 +2,15 @@
  * Dove fa la spesa l'utente: vicino a un punto (GPS, indirizzo o comune) entro un raggio, oppure
  * lungo un tragitto (es. lavoro → casa). Più le preferenze di viaggio: fermate massime e costo al km.
  *
- * Tutto resta sul telefono (AsyncStorage): la posizione non viene inviata a nessuno, al server
- * chiediamo solo il cerchio di negozi da scaricare (`pacchetto_zona`), arrotondato.
+ * Tutto resta sul telefono (AsyncStorage). Al server mandiamo solo l'area da scaricare (cerchio o
+ * tragitto) con le coordinate arrotondate a ~100 m, che il server non salva.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
 import { createContext, type ReactNode, use, useCallback, useEffect, useMemo, useState } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
+import { distanzaKm } from '@/lib/catalogo';
 import {
   type Area,
   COMUNI,
@@ -97,6 +98,26 @@ export function PosizioneProvider({ children }: { children: ReactNode }) {
       attivo = false;
     };
   }, []);
+
+  // Chi usa "vicino a me" col GPS: quando riapre l'app, aggiorniamo la posizione se si è spostato
+  // di almeno 300 m (meno di così non cambia nulla e si evitano download inutili).
+  const usaGps = pronta && pref.modalita === 'vicino' && pref.centro.fonte === 'gps';
+  useEffect(() => {
+    if (!usaGps) return;
+    const sub = AppState.addEventListener('change', async (stato) => {
+      if (stato !== 'active') return;
+      const esito = await leggiGps({ chiediPermesso: false });
+      if (!esito.ok) return;
+      setPref((p) => {
+        if (p.modalita !== 'vicino' || p.centro.fonte !== 'gps') return p;
+        if (distanzaKm(p.centro, esito.punto) < 0.3) return p;
+        const nuove = { ...p, centro: esito.punto };
+        AsyncStorage.setItem(CHIAVE, JSON.stringify(nuove)).catch(() => {});
+        return nuove;
+      });
+    });
+    return () => sub.remove();
+  }, [usaGps]);
 
   const imposta = useCallback((modifica: Partial<Preferenze>) => {
     setSalvate(true);

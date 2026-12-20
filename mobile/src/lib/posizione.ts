@@ -3,9 +3,10 @@
  * oppure lungo un tragitto (es. lavoro → casa) con una deviazione massima.
  *
  * Funzioni pure: niente GPS né rete qui dentro, così si testano in Node e girano anche offline.
- * Le distanze stradali sono stimate dalla linea d'aria × `FATTORE_STRADA`, come in `confronto.ts`.
+ * Le distanze tra due punti sono geodetiche (WGS84, `distanzaKm`); i km di strada sono stimati
+ * dalla linea d'aria × `FATTORE_STRADA`, come in `confronto.ts` e sul server (`fattore_strada()`).
  */
-import type { DatiCatalogo, Negozio } from '@/data/types';
+import type { DatiCatalogo, Negozio, ZonaScaricata } from '@/data/types';
 import { distanzaKm, offertaValidaPerNegozio } from '@/lib/catalogo';
 
 export const FATTORE_STRADA = 1.3;
@@ -28,9 +29,6 @@ export const RAGGI_KM = [5, 10, 15, 20] as const;
 export const RAGGIO_PREDEFINITO_KM = 10;
 export const DEVIAZIONI_KM = [2, 3, 5, 8] as const;
 export const DEVIAZIONE_PREDEFINITA_KM = 3;
-
-/** Il raggio massimo che il server accetta in `pacchetto_zona` (oltre lo taglia a 25 km). */
-const RAGGIO_MAX_RICHIESTA_KM = 25;
 
 /**
  * Comuni e quartieri dell'area pilota e dintorni, per chi non vuole attivare il GPS
@@ -82,19 +80,76 @@ export function negozioInArea(area: Area, negozio: { lat: number; lng: number })
   return deviazioneKm(area.partenza, area.arrivo, negozio) <= area.deviazioneMaxKm;
 }
 
-/** Il cerchio da chiedere al server (`pacchetto_zona`) per coprire tutta l'area. */
-export function cerchioRichiesta(area: Area): { lat: number; lng: number; raggioKm: number } {
-  if (area.tipo === 'vicino') {
-    return { lat: area.centro.lat, lng: area.centro.lng, raggioKm: area.raggioKm };
-  }
-  const lat = (area.partenza.lat + area.arrivo.lat) / 2;
-  const lng = (area.partenza.lng + area.arrivo.lng) / 2;
-  // Ogni punto del corridoio dista dal centro al più metà tragitto + la deviazione.
-  const raggio = distanzaKm(area.partenza, area.arrivo) / 2 + area.deviazioneMaxKm + 1;
-  return { lat, lng, raggioKm: Math.min(Math.ceil(raggio), RAGGIO_MAX_RICHIESTA_KM) };
+/** Il server accetta al massimo un raggio di 25 km, una deviazione di 15 km e tragitti di 100 km. */
+export const RAGGIO_MAX_SERVER_KM = 25;
+export const DEVIAZIONE_MAX_SERVER_KM = 15;
+export const TRAGITTO_MAX_KM = 100;
+/** Margine scaricato in più: piccoli spostamenti non richiedono un nuovo download. */
+const MARGINE_RAGGIO_KM = 5;
+const MARGINE_DEVIAZIONE_KM = 2;
+
+/** Coordinate a 3 decimali (~100 m): la precisione che il server usa, senza mandare la posizione esatta. */
+function arrotonda(p: { lat: number; lng: number }): { lat: number; lng: number } {
+  return { lat: Math.round(p.lat * 1000) / 1000, lng: Math.round(p.lng * 1000) / 1000 };
 }
 
-/** Un cerchio già scaricato copre quello richiesto? (per riusare la cache senza riscaricare) */
+/** La zona esatta che serve per l'area scelta (senza margine). */
+export function zonaRichiesta(area: Area): ZonaScaricata {
+  if (area.tipo === 'vicino') {
+    return { tipo: 'vicino', lat: area.centro.lat, lng: area.centro.lng, raggioKm: area.raggioKm };
+  }
+  return {
+    tipo: 'tragitto',
+    partenza: { lat: area.partenza.lat, lng: area.partenza.lng },
+    arrivo: { lat: area.arrivo.lat, lng: area.arrivo.lng },
+    deviazioneKm: area.deviazioneMaxKm,
+  };
+}
+
+/** La zona da chiedere al server: arrotondata a ~100 m e con il margine, entro i limiti del server. */
+export function zonaDaScaricare(z: ZonaScaricata): ZonaScaricata {
+  if (z.tipo === 'vicino') {
+    return {
+      tipo: 'vicino',
+      ...arrotonda(z),
+      raggioKm: Math.min(Math.ceil(z.raggioKm + MARGINE_RAGGIO_KM), RAGGIO_MAX_SERVER_KM),
+    };
+  }
+  return {
+    tipo: 'tragitto',
+    partenza: arrotonda(z.partenza),
+    arrivo: arrotonda(z.arrivo),
+    deviazioneKm: Math.min(z.deviazioneKm + MARGINE_DEVIAZIONE_KM, DEVIAZIONE_MAX_SERVER_KM),
+  };
+}
+
+/** Il tragitto è più lungo di quanto il server accetti? (per avvisare prima di chiedere) */
+export function tragittoTroppoLungo(area: Area): boolean {
+  return area.tipo === 'tragitto' && distanzaKm(area.partenza, area.arrivo) > TRAGITTO_MAX_KM;
+}
+
+/** Il cerchio che contiene tutto il corridoio di un tragitto. */
+function cerchioDelTragitto(z: Extract<ZonaScaricata, { tipo: 'tragitto' }>) {
+  return {
+    lat: (z.partenza.lat + z.arrivo.lat) / 2,
+    lng: (z.partenza.lng + z.arrivo.lng) / 2,
+    // Ogni punto del corridoio dista dal centro al più metà tragitto + la deviazione.
+    raggioKm: distanzaKm(z.partenza, z.arrivo) / 2 + z.deviazioneKm,
+  };
+}
+
+/** Una zona già scaricata copre quella richiesta? (per riusare la cache senza riscaricare) */
+export function zonaCopre(scaricata: ZonaScaricata, richiesta: ZonaScaricata): boolean {
+  if (scaricata.tipo === 'vicino') {
+    return cerchioCopre(scaricata, richiesta.tipo === 'vicino' ? richiesta : cerchioDelTragitto(richiesta));
+  }
+  if (richiesta.tipo === 'vicino') return false;
+  // Spostare partenza o arrivo di d km cambia la deviazione di un negozio al più di 2·d (in linea d'aria).
+  const spostamento = distanzaKm(scaricata.partenza, richiesta.partenza) + distanzaKm(scaricata.arrivo, richiesta.arrivo);
+  return richiesta.deviazioneKm + 2 * spostamento * FATTORE_STRADA <= scaricata.deviazioneKm + 0.01;
+}
+
+/** Un cerchio già scaricato copre quello richiesto? */
 export function cerchioCopre(
   scaricato: { lat: number; lng: number; raggioKm: number },
   richiesto: { lat: number; lng: number; raggioKm: number },
@@ -161,3 +216,5 @@ export function urlPercorso(
   ];
   return `https://www.google.com/maps/dir/?${parametri.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&')}`;
 }
+
+export type { ZonaScaricata };

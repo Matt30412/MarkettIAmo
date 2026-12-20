@@ -23,9 +23,64 @@ export function prodottiDelGruppo(dati: DatiCatalogo, gruppoId: string): Prodott
   return dati.prodotti.filter((p) => p.gruppoId === gruppoId);
 }
 
-/** Distanza in linea d'aria (formula dell'emisenoverso), in km. */
+/**
+ * Distanza tra due coordinate GPS, in km: la geodetica sull'ellissoide WGS84 (formula di Vincenty),
+ * precisa al millimetro e uguale a quella che calcola PostGIS sul server (`st_distance` su geography).
+ * È la distanza "in linea d'aria": i km di strada sono stimati in `confronto.ts` e `posizione.ts`.
+ */
 export function distanzaKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
-  const R = 6371;
+  if (a.lat === b.lat && a.lng === b.lng) return 0;
+  const A = 6378137; // semiasse maggiore WGS84 (m)
+  const F = 1 / 298.257223563; // schiacciamento WGS84
+  const B = A * (1 - F);
+  const rad = (g: number) => (g * Math.PI) / 180;
+  const L = rad(b.lng - a.lng);
+  const U1 = Math.atan((1 - F) * Math.tan(rad(a.lat)));
+  const U2 = Math.atan((1 - F) * Math.tan(rad(b.lat)));
+  const sinU1 = Math.sin(U1);
+  const cosU1 = Math.cos(U1);
+  const sinU2 = Math.sin(U2);
+  const cosU2 = Math.cos(U2);
+
+  let lambda = L;
+  for (let i = 0; i < 200; i++) {
+    const sinLambda = Math.sin(lambda);
+    const cosLambda = Math.cos(lambda);
+    const sinSigma = Math.sqrt(
+      (cosU2 * sinLambda) ** 2 + (cosU1 * sinU2 - sinU1 * cosU2 * cosLambda) ** 2,
+    );
+    if (sinSigma === 0) return 0;
+    const cosSigma = sinU1 * sinU2 + cosU1 * cosU2 * cosLambda;
+    const sigma = Math.atan2(sinSigma, cosSigma);
+    const sinAlpha = (cosU1 * cosU2 * sinLambda) / sinSigma;
+    const cos2Alpha = 1 - sinAlpha ** 2;
+    const cos2SigmaM = cos2Alpha !== 0 ? cosSigma - (2 * sinU1 * sinU2) / cos2Alpha : 0;
+    const C = (F / 16) * cos2Alpha * (4 + F * (4 - 3 * cos2Alpha));
+    const precedente = lambda;
+    lambda =
+      L +
+      (1 - C) * F * sinAlpha * (sigma + C * sinSigma * (cos2SigmaM + C * cosSigma * (-1 + 2 * cos2SigmaM ** 2)));
+    if (Math.abs(lambda - precedente) < 1e-12) {
+      const u2 = (cos2Alpha * (A * A - B * B)) / (B * B);
+      const kA = 1 + (u2 / 16384) * (4096 + u2 * (-768 + u2 * (320 - 175 * u2)));
+      const kB = (u2 / 1024) * (256 + u2 * (-128 + u2 * (74 - 47 * u2)));
+      const deltaSigma =
+        kB *
+        sinSigma *
+        (cos2SigmaM +
+          (kB / 4) *
+            (cosSigma * (-1 + 2 * cos2SigmaM ** 2) -
+              (kB / 6) * cos2SigmaM * (-3 + 4 * sinSigma ** 2) * (-3 + 4 * cos2SigmaM ** 2)));
+      return (B * kA * (sigma - deltaSigma)) / 1000;
+    }
+  }
+  // Punti quasi agli antipodi (non succede in Italia): ripiego sulla sfera.
+  return distanzaSfera(a, b);
+}
+
+/** Distanza sulla sfera (emisenoverso): solo ripiego per i punti antipodali. */
+function distanzaSfera(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
+  const R = 6371.0088;
   const rad = (g: number) => (g * Math.PI) / 180;
   const dLat = rad(b.lat - a.lat);
   const dLng = rad(b.lng - a.lng);
