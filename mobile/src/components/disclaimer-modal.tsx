@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { Modal, ScrollView, StyleSheet, View } from 'react-native';
 
 import { Badge, Bottone, Card, Icona, Riga, Testo } from '@/components/ui';
@@ -13,20 +12,9 @@ import { useCatalogo } from '@/state/catalogo';
 export function DisclaimerModal() {
   const t = useTheme();
   const { dati, disclaimerAccettato, disclaimerPronto, accettaDisclaimer } = useCatalogo();
-  const [invio, setInvio] = useState(false);
 
   const visibile = disclaimerPronto && !disclaimerAccettato;
   if (!visibile) return null;
-
-  const handleAccetta = async () => {
-    if (invio) return;
-    setInvio(true);
-    try {
-      await accettaDisclaimer();
-    } finally {
-      setInvio(false);
-    }
-  };
 
   return (
     <Modal visible={visibile} transparent animationType="fade" statusBarTranslucent>
@@ -47,9 +35,9 @@ export function DisclaimerModal() {
           </ScrollView>
 
           <Bottone
-            testo={invio ? 'Salvataggio…' : 'Ho capito e accetto'}
+            testo="Ho capito e accetto"
             icona={{ ios: 'checkmark.circle.fill', md: 'check_circle' }}
-            onPress={handleAccetta}
+            onPress={accettaDisclaimer}
           />
         </Card>
       </View>

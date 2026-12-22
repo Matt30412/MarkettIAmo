@@ -1,3 +1,4 @@
+import type { DatiAdmin } from './caricaDati';
 import type {
   Catena,
   ChiaveApiPartner,
@@ -12,61 +13,7 @@ import type {
   Volantino,
 } from './types';
 
-export interface ModelloAiInfo {
-  id: string;
-  nome: string;
-  ruolo: string;
-  costoPer1000Pagine: string;
-  affidabilita: string;
-  latenzaMedia: string;
-  puntiDiForza: string;
-  badge: 'primario' | 'incrociata' | 'fallback' | 'layout';
-}
-
-export const AI_MODELS_BENCHMARK: ModelloAiInfo[] = [
-  {
-    id: 'qwen2.5-vl',
-    nome: 'Qwen2.5-VL (72B)',
-    ruolo: 'Estrazione primaria VLM',
-    costoPer1000Pagine: '€ 1,45',
-    affidabilita: '96,4%',
-    latenzaMedia: '2,8 s/pag',
-    puntiDiForza: 'Bounding box precisi (0-1000), JSON strutturato stabile su prezzi barrati e grammature italiane.',
-    badge: 'primario',
-  },
-  {
-    id: 'glm-4.5v',
-    nome: 'GLM-4.5V',
-    ruolo: 'Verifica incrociata (2° modello)',
-    costoPer1000Pagine: '€ 1,90',
-    affidabilita: '95,8%',
-    latenzaMedia: '3,4 s/pag',
-    puntiDiForza: 'Ottima lettura di diciture piccole ("solo con Carta", €/kg) per confermare righe a bassa confidenza.',
-    badge: 'incrociata',
-  },
-  {
-    id: 'deepseek-vl2',
-    nome: 'DeepSeek-VL2',
-    ruolo: 'Fallback ad alto volume',
-    costoPer1000Pagine: '€ 0,68',
-    affidabilita: '91,2%',
-    latenzaMedia: '1,6 s/pag',
-    puntiDiForza: 'Costo minimo per pagine dense o cataloghi settimanali con layout tabellare ripetitivo.',
-    badge: 'fallback',
-  },
-  {
-    id: 'mineru',
-    nome: 'MinerU (PDF Parser)',
-    ruolo: 'Pre-estrazione PDF nativi',
-    costoPer1000Pagine: '€ 0,12',
-    affidabilita: '98,1% (testo)',
-    latenzaMedia: '0,9 s/pag',
-    puntiDiForza: 'Estrae testo vettoriale e blocchi da PDF Decò/Crai prima di invocare modelli vision.',
-    badge: 'layout',
-  },
-];
-
-export const DEMO_CATENE: Catena[] = [
+const DEMO_CATENE: Catena[] = [
   {
     id: 'crai',
     nome: 'Crai',
@@ -104,7 +51,7 @@ export const DEMO_CATENE: Catena[] = [
   },
 ];
 
-export const DEMO_GRUPPI: Gruppo[] = [
+const DEMO_GRUPPI: Gruppo[] = [
   { id: 1, nome: 'Pasta di semola', unita: 'kg' },
   { id: 2, nome: 'Passata di pomodoro', unita: 'kg' },
   { id: 3, nome: 'Latte intero', unita: 'l' },
@@ -115,7 +62,7 @@ export const DEMO_GRUPPI: Gruppo[] = [
   { id: 8, nome: 'Acqua minerale', unita: 'l' },
 ];
 
-export const DEMO_PRODOTTI: Prodotto[] = [
+const DEMO_PRODOTTI: Prodotto[] = [
   { id: 101, gruppo_id: 1, marca: 'Barilla', nome: 'Spaghetti n.5', quantita: 0.5, formato: '500 g', ean: '8076800195057' },
   { id: 102, gruppo_id: 1, marca: 'Garofalo', nome: 'Pasta di Gragnano Mezze Maniche', quantita: 0.5, formato: '500 g', ean: '8000139100129' },
   { id: 103, gruppo_id: 2, marca: 'Mutti', nome: 'Passata di Pomodoro Classica', quantita: 0.7, formato: '700 g', ean: '8005110000105' },
@@ -127,7 +74,7 @@ export const DEMO_PRODOTTI: Prodotto[] = [
   { id: 109, gruppo_id: 8, marca: 'Ferrarelle', nome: 'Acqua Effervescente Naturale', quantita: 9, formato: '6 x 1,5 l', ean: '8007290001501' },
 ];
 
-export const DEMO_NEGOZI: Negozio[] = [
+const DEMO_NEGOZI: Negozio[] = [
   {
     id: 1,
     catena_id: 'crai',
@@ -196,7 +143,7 @@ export const DEMO_NEGOZI: Negozio[] = [
   },
 ];
 
-export const DEMO_VOLANTINI: Volantino[] = [
+const DEMO_VOLANTINI: Volantino[] = [
   {
     id: 11,
     catena_id: 'crai',
@@ -304,7 +251,7 @@ export function buildDemoFlyerSvgUrl(riga: CodaRevisioneRiga): string {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
-export const DEMO_CODA_REVISIONE: CodaRevisioneRiga[] = [
+const DEMO_CODA_REVISIONE: CodaRevisioneRiga[] = [
   {
     id: 501,
     pagina_id: 101,
@@ -328,18 +275,13 @@ export const DEMO_CODA_REVISIONE: CodaRevisioneRiga[] = [
       non_incerta: false,
     },
     verifica_secondaria: {
-      modello: 'glm-4.5v',
-      provider: 'zhipu',
-      confidenza: 0.91,
-      nome_letto: 'Pasta di Gragnano Mezze Maniche',
-      marca_letta: 'Garofalo',
-      formato_letto: '500 g',
-      prezzo: 0.99,
-      prezzo_prima: 1.49,
-      solo_con_carta: true,
+      accordo_prezzo: false,
+      accordo_formato: true,
       differenze: ['prezzo: 0.89 vs 0.99'],
-      accordo: false,
-      note: 'GLM-4.5V legge 0,99 € (cifra decimale parzialmente coperta dal bollino Carta Più).',
+      modello_verificatore: 'glm-4.5v',
+      provider_verificatore: 'zhipu',
+      prezzo_verificatore: '0.99',
+      formato_verificatore: '500 g',
     },
     prodotto_id: 102,
     abbinamento: 'llm',
@@ -350,6 +292,7 @@ export const DEMO_CODA_REVISIONE: CodaRevisioneRiga[] = [
     catena_id: 'crai',
     volantino_titolo: 'Sconti sotto l’albero — Crai Extra F.lli Scotto',
     url_fonte: 'https://crai.it/negozi-e-volantini/crai-extra-monte-di-procida',
+    url_pdf: null,
     volantino_dal: '2026-12-10',
     volantino_al: '2026-12-23',
   },
@@ -376,18 +319,13 @@ export const DEMO_CODA_REVISIONE: CodaRevisioneRiga[] = [
       non_incerta: true,
     },
     verifica_secondaria: {
-      modello: 'glm-4.5v',
-      provider: 'zhipu',
-      confidenza: 0.88,
-      nome_letto: 'Olio Extra Vergine Classico',
-      marca_letta: 'Monini',
-      formato_letto: '750 ml',
-      prezzo: 6.99,
-      prezzo_prima: 12.9,
-      solo_con_carta: false,
-      differenze: ['formato_letto: 1 l vs 750 ml'],
-      accordo: false,
-      note: 'Verificare se la bottiglia in foto è 1 l o 750 ml.',
+      accordo_prezzo: true,
+      accordo_formato: false,
+      differenze: ["formato: '1 l' vs '750 ml'"],
+      modello_verificatore: 'glm-4.5v',
+      provider_verificatore: 'zhipu',
+      prezzo_verificatore: '6.99',
+      formato_verificatore: '750 ml',
     },
     prodotto_id: 105,
     abbinamento: 'automatico',
@@ -398,6 +336,7 @@ export const DEMO_CODA_REVISIONE: CodaRevisioneRiga[] = [
     catena_id: 'deco',
     volantino_titolo: 'Speciale Feste Campi Flegrei — Decò',
     url_fonte: 'https://supermercatideco.it/volantini/campi-flegrei',
+    url_pdf: null,
     volantino_dal: '2026-12-11',
     volantino_al: '2026-12-20',
   },
@@ -424,18 +363,13 @@ export const DEMO_CODA_REVISIONE: CodaRevisioneRiga[] = [
       non_incerta: false,
     },
     verifica_secondaria: {
-      modello: 'glm-4.5v',
-      provider: 'zhipu',
-      confidenza: 0.85,
-      nome_letto: 'Mozzarella di Bufala Campana DOP',
-      marca_letta: 'Mandara',
-      formato_letto: '250 g',
-      prezzo: 2.99,
-      prezzo_prima: 3.19,
-      solo_con_carta: false,
+      accordo_prezzo: false,
+      accordo_formato: true,
       differenze: ['prezzo: 2.49 vs 2.99'],
-      accordo: false,
-      note: '2,99 € / 0,25 kg = 11,96 €/kg (coerente con prezzo unitario letto).',
+      modello_verificatore: 'glm-4.5v',
+      provider_verificatore: 'zhipu',
+      prezzo_verificatore: '2.99',
+      formato_verificatore: '250 g',
     },
     prodotto_id: null,
     abbinamento: null,
@@ -446,6 +380,7 @@ export const DEMO_CODA_REVISIONE: CodaRevisioneRiga[] = [
     catena_id: 'crai',
     volantino_titolo: 'Sconti sotto l’albero — Crai Extra F.lli Scotto',
     url_fonte: 'https://crai.it/negozi-e-volantini/crai-extra-monte-di-procida',
+    url_pdf: null,
     volantino_dal: '2026-12-10',
     volantino_al: '2026-12-23',
   },
@@ -472,18 +407,13 @@ export const DEMO_CODA_REVISIONE: CodaRevisioneRiga[] = [
       non_incerta: true,
     },
     verifica_secondaria: {
-      modello: 'glm-4.5v',
-      provider: 'zhipu',
-      confidenza: 0.95,
-      nome_letto: 'Passata di Pomodoro Classica',
-      marca_letta: 'Mutti',
-      formato_letto: '700 g',
-      prezzo: 0.95,
-      prezzo_prima: 1.49,
-      solo_con_carta: false,
+      accordo_prezzo: true,
+      accordo_formato: true,
       differenze: [],
-      accordo: true,
-      note: 'Pieno accordo tra Qwen2.5-VL e GLM-4.5V.',
+      modello_verificatore: 'glm-4.5v',
+      provider_verificatore: 'zhipu',
+      prezzo_verificatore: '0.95',
+      formato_verificatore: '700 g',
     },
     prodotto_id: 103,
     abbinamento: 'alias',
@@ -494,12 +424,13 @@ export const DEMO_CODA_REVISIONE: CodaRevisioneRiga[] = [
     catena_id: 'deco',
     volantino_titolo: 'Speciale Feste Campi Flegrei — Decò',
     url_fonte: 'https://supermercatideco.it/volantini/campi-flegrei',
+    url_pdf: null,
     volantino_dal: '2026-12-11',
     volantino_al: '2026-12-20',
   },
 ];
 
-export const DEMO_CODA_SEGNALAZIONI: CodaSegnalazione[] = [
+const DEMO_CODA_SEGNALAZIONI: CodaSegnalazione[] = [
   {
     id: 201,
     creata_il: '2026-12-14T08:15:00Z',
@@ -511,7 +442,7 @@ export const DEMO_CODA_SEGNALAZIONI: CodaSegnalazione[] = [
     catena_id: 'crai',
     descrizione: 'Barilla Spaghetti n.5 500 g',
     prezzo: 0.89,
-    url_fonte: 'https://crai.it/negozi-e-volantini/crai-extra-monte-di-procida#pagina=2',
+    url_fonte: 'https://crai.it/negozi-e-volantini/crai-extra-monte-di-procida',
     pagina_volantino: 2,
     segnalazioni_aperte: 2,
   },
@@ -526,7 +457,7 @@ export const DEMO_CODA_SEGNALAZIONI: CodaSegnalazione[] = [
     catena_id: 'deco',
     descrizione: "Rio Mare Tonno all'Olio di Oliva 3 x 80 g",
     prezzo: 2.39,
-    url_fonte: 'https://supermercatideco.it/volantini/campi-flegrei#pagina=6',
+    url_fonte: 'https://supermercatideco.it/volantini/campi-flegrei',
     pagina_volantino: 6,
     segnalazioni_aperte: 1,
   },
@@ -541,13 +472,13 @@ export const DEMO_CODA_SEGNALAZIONI: CodaSegnalazione[] = [
     catena_id: 'md',
     descrizione: 'Kimbo Caffè Macinato Aroma Italiano 2 x 250 g',
     prezzo: 4.29,
-    url_fonte: 'https://www.mdspa.it/volantino#pagina=1',
+    url_fonte: 'https://www.mdspa.it/volantino',
     pagina_volantino: 1,
     segnalazioni_aperte: 1,
   },
 ];
 
-export const DEMO_PARTNER: PartnerSupermercato[] = [
+const DEMO_PARTNER: PartnerSupermercato[] = [
   {
     id: 1,
     ragione_sociale: 'F.lli Scotto S.r.l. (Crai Extra)',
@@ -604,7 +535,7 @@ export const DEMO_PARTNER: PartnerSupermercato[] = [
   },
 ];
 
-export const DEMO_PARTNER_NEGOZI: PartnerNegozio[] = [
+const DEMO_PARTNER_NEGOZI: PartnerNegozio[] = [
   {
     partner_id: 1,
     negozio_id: 1,
@@ -647,7 +578,7 @@ export const DEMO_PARTNER_NEGOZI: PartnerNegozio[] = [
   },
 ];
 
-export const DEMO_CHIAVI_API: ChiaveApiPartner[] = [
+const DEMO_CHIAVI_API: ChiaveApiPartner[] = [
   {
     id: 301,
     partner_id: 1,
@@ -678,7 +609,7 @@ export const DEMO_CHIAVI_API: ChiaveApiPartner[] = [
   },
 ];
 
-export const DEMO_CODA_INVII_PARTNER: CodaInvioPartner[] = [
+const DEMO_CODA_INVII_PARTNER: CodaInvioPartner[] = [
   {
     id: 701,
     partner_id: 1,
@@ -744,3 +675,17 @@ export const DEMO_CODA_INVII_PARTNER: CodaInvioPartner[] = [
     comune: 'Monte di Procida',
   },
 ];
+
+export const DATI_DEMO: DatiAdmin = {
+  catene: DEMO_CATENE,
+  gruppi: DEMO_GRUPPI,
+  prodotti: DEMO_PRODOTTI,
+  negozi: DEMO_NEGOZI,
+  volantini: DEMO_VOLANTINI,
+  righeRevisione: DEMO_CODA_REVISIONE,
+  segnalazioni: DEMO_CODA_SEGNALAZIONI,
+  partner: DEMO_PARTNER,
+  partnerNegozi: DEMO_PARTNER_NEGOZI,
+  chiaviApi: DEMO_CHIAVI_API,
+  inviiPartner: DEMO_CODA_INVII_PARTNER,
+};

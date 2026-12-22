@@ -9,6 +9,10 @@ from typing import Any
 
 from .modelli import PaginaRenderizzata
 
+# Limiti di sicurezza: un PDF rotto o malevolo non deve esaurire la memoria.
+MAX_PAGINE = 150
+MAX_PIXEL_PAGINA = 60_000_000  # un A3 a 300 dpi è circa 17 milioni
+
 
 class DipendenzePdfMancanti(ImportError):
     """Sollevata quando le dipendenze opzionali `[pdf]` non sono installate."""
@@ -56,10 +60,15 @@ def renderizza_pdf(pdf_bytes: bytes, dpi: int = 200) -> list[PaginaRenderizzata]
     try:
         with pdfplumber.open(io.BytesIO(pdf_bytes)) as plumber_doc:
             num_pagine = len(pdf_doc)
+            if num_pagine > MAX_PAGINE:
+                raise ValueError(f"il PDF ha {num_pagine} pagine (massimo {MAX_PAGINE})")
             for idx in range(num_pagine):
                 page = pdf_doc[idx]
                 bitmap = None
                 try:
+                    larghezza_pt, altezza_pt = page.get_size()
+                    if larghezza_pt * altezza_pt * scale**2 > MAX_PIXEL_PAGINA:
+                        raise ValueError(f"pagina {idx + 1} troppo grande da renderizzare a {dpi} dpi")
                     bitmap = page.render(scale=scale)
                     pil_image = bitmap.to_pil()
                     buf = io.BytesIO()
@@ -67,16 +76,14 @@ def renderizza_pdf(pdf_bytes: bytes, dpi: int = 200) -> list[PaginaRenderizzata]
                     png_bytes = buf.getvalue()
                     larghezza, altezza = pil_image.size
                 finally:
-                    if bitmap is not None and hasattr(bitmap, "close"):
+                    if bitmap is not None:
                         bitmap.close()
-                    if hasattr(page, "close"):
-                        page.close()
+                    page.close()
 
                 testo_pdf: str | None = None
                 if idx < len(plumber_doc.pages):
                     estratto = plumber_doc.pages[idx].extract_text() or ""
-                    testo_pulito = estratto.strip()
-                    testo_pdf = testo_pulito if testo_pulito else None
+                    testo_pdf = estratto.strip() or None
 
                 hash_immagine = hashlib.sha256(png_bytes).hexdigest()
                 pagine.append(
@@ -90,7 +97,6 @@ def renderizza_pdf(pdf_bytes: bytes, dpi: int = 200) -> list[PaginaRenderizzata]
                     )
                 )
     finally:
-        if hasattr(pdf_doc, "close"):
-            pdf_doc.close()
+        pdf_doc.close()
 
     return pagine

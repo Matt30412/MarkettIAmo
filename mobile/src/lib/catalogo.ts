@@ -4,6 +4,7 @@
  */
 import type { Catena, DatiCatalogo, Gruppo, Negozio, Offerta, Prodotto } from '@/data/types';
 import { inizioGiorno } from '@/lib/formato';
+import { normalizza } from '@/lib/testo';
 
 export type NegozioVicino = Negozio & { distanzaKm: number };
 
@@ -11,8 +12,21 @@ export function catena(dati: DatiCatalogo, id: string): Catena | undefined {
   return dati.catene.find((x) => x.id === id);
 }
 
+const indici = new WeakMap<Prodotto[], Map<string, Prodotto>>();
+
+/** Si chiama per ogni offerta di ogni negozio: l'indice evita di scorrere tutto il catalogo ogni volta. */
 export function prodotto(dati: DatiCatalogo, id: string): Prodotto | undefined {
-  return dati.prodotti.find((p) => p.id === id);
+  let indice = indici.get(dati.prodotti);
+  if (!indice) {
+    indice = new Map(dati.prodotti.map((p) => [p.id, p]));
+    indici.set(dati.prodotti, indice);
+  }
+  return indice.get(id);
+}
+
+/** "Barilla Spaghetti n.5" */
+export function nomeProdotto(p: Prodotto): string {
+  return p.marca ? `${p.marca} ${p.nome}` : p.nome;
 }
 
 export function gruppo(dati: DatiCatalogo, id: string): Gruppo | undefined {
@@ -88,10 +102,6 @@ function distanzaSfera(a: { lat: number; lng: number }, b: { lat: number; lng: n
   return 2 * R * Math.asin(Math.sqrt(h));
 }
 
-function conDistanza(dati: DatiCatalogo, n: Negozio): NegozioVicino {
-  return { ...n, distanzaKm: n.distanzaKm ?? distanzaKm(dati.posizione, n) };
-}
-
 /** Verifica se un'offerta è valida per un determinato punto vendita. */
 export function offertaValidaPerNegozio(o: Offerta, n: Negozio): boolean {
   if (o.negozioId != null) {
@@ -101,38 +111,23 @@ export function offertaValidaPerNegozio(o: Offerta, n: Negozio): boolean {
   return o.zonaVolantinoId == null || n.zonaVolantinoId === o.zonaVolantinoId;
 }
 
-/** Il negozio più comodo per l'utente (più vicino, o meno fuori strada) per una catena (opzionalmente filtrato per zona volantino). */
-export function negozioPiuVicino(
-  dati: DatiCatalogo,
-  catenaId: string,
-  zonaVolantinoId?: number | null,
-): NegozioVicino | undefined {
-  const dellaCatena = dati.negozi.filter((n) => n.catenaId === catenaId);
-  const compatibili =
-    zonaVolantinoId != null ? dellaCatena.filter((n) => n.zonaVolantinoId === zonaVolantinoId) : dellaCatena;
-  const pool = compatibili.length > 0 ? compatibili : dellaCatena;
-  // Sul tragitto conta la deviazione (il negozio sulla strada), altrimenti la distanza.
-  const comodita = (n: NegozioVicino) => n.deviazioneKm ?? n.distanzaKm;
-  const candidati = pool.map((n) => conDistanza(dati, n)).sort((a, b) => comodita(a) - comodita(b));
-  return candidati[0];
-}
-
 /**
- * Restituisce il punto vendita associato all'offerta:
- * - se `o.negozioId != null` (es. offerta diretta `partner_api`), restituisce esattamente quel negozio;
- * - altrimenti il negozio più vicino della catena/zona volantino.
+ * Il negozio dove l'offerta vale davvero, il più comodo per l'utente: il più vicino o, sul tragitto,
+ * quello meno fuori strada. `undefined` se non vale in nessun negozio dell'area: mai ripiegare su un
+ * altro negozio della catena, manderemmo l'utente dove quel prezzo non c'è.
  */
 export function negozioPerOfferta(dati: DatiCatalogo, o: Offerta): NegozioVicino | undefined {
-  if (o.negozioId != null) {
-    const diretto = dati.negozi.find((n) => n.id === o.negozioId);
-    if (diretto) return conDistanza(dati, diretto);
-  }
-  return negozioPiuVicino(dati, o.catenaId, o.zonaVolantinoId);
+  const comodita = (n: NegozioVicino) => n.deviazioneKm ?? n.distanzaKm;
+  return dati.negozi
+    .filter((n) => offertaValidaPerNegozio(o, n))
+    .map((n) => ({ ...n, distanzaKm: n.distanzaKm ?? distanzaKm(dati.posizione, n) }))
+    .sort((a, b) => comodita(a) - comodita(b))[0];
 }
 
-/** Un'offerta è "di questa settimana" se non è ancora scaduta. */
+/** L'offerta vale oggi: già cominciata (un volantino può uscire prima) e non ancora scaduta. */
 export function attiva(o: Offerta, oggi = new Date()): boolean {
-  return o.validaAl >= inizioGiorno(oggi);
+  const giorno = inizioGiorno(oggi);
+  return o.validaDal <= giorno && giorno <= o.validaAl;
 }
 
 /** Le offerte valide oggi. Quelle solo con carta fedeltà non si mostrano mai, in nessuna schermata. */
@@ -162,12 +157,4 @@ export function cerca(dati: DatiCatalogo, testo: string): Prodotto[] {
     const campo = normalizza(`${p.nome} ${p.marca} ${nomeGruppo}`);
     return parole.every((w) => campo.includes(w));
   });
-}
-
-function normalizza(s: string): string {
-  return s
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .trim();
 }

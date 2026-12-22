@@ -19,6 +19,8 @@ from html.parser import HTMLParser
 from typing import ClassVar
 from urllib.parse import urljoin, urlsplit
 
+import httpx
+
 from ..modelli import VolantinoScoperto
 from .base import Connettore, NegozioCatena
 from .validita import date_validita
@@ -47,8 +49,7 @@ class _LinkPdf(HTMLParser):
 
     def handle_endtag(self, tag: str) -> None:
         if tag == "a" and self._href is not None:
-            percorso = urlsplit(self._href).path.lower()
-            if percorso.endswith(".pdf"):
+            if _e_pdf(self._href):
                 self.trovati.append((self._href, " ".join(self._testo).strip(), self._precedente))
             self._href = None
 
@@ -62,6 +63,13 @@ class _LinkPdf(HTMLParser):
             self._precedente = testo
 
 
+def _e_pdf(href: str) -> bool:
+    try:
+        return urlsplit(href).path.lower().endswith(".pdf")
+    except ValueError:  # es. "https://[rotto": un link malformato non deve fermare la pagina
+        return False
+
+
 def volantini_da_html(
     html: str,
     url_pagina: str,
@@ -70,6 +78,7 @@ def volantini_da_html(
     zona: str | None,
     host_ammessi: frozenset[str],
     parole_escluse: frozenset[str] = PAROLE_ESCLUSE_PREDEFINITE,
+    testo_link_richiesto: str | None = None,
     oggi: date | None = None,
 ) -> list[VolantinoScoperto]:
     """Estrae i volantini da una pagina ufficiale. Funzione pura: testabile con fixture HTML."""
@@ -78,6 +87,8 @@ def volantini_da_html(
     visti: set[str] = set()
     risultato: list[VolantinoScoperto] = []
     for href, testo_link, precedente in parser.trovati:
+        if testo_link_richiesto and testo_link_richiesto not in testo_link.lower():
+            continue
         url_pdf = urljoin(url_pagina, href)
         parti = urlsplit(url_pdf)
         if parti.scheme != "https" or (parti.hostname or "").lower() not in host_ammessi:
@@ -108,18 +119,30 @@ def volantini_da_html(
 
 
 class ConnettorePaginaVolantini(Connettore):
-    """Base per le catene con una pagina ufficiale per zona che linka i PDF."""
+    """Base per le catene con pagine ufficiali (per zona o per negozio) che linkano i PDF."""
 
     pagine: ClassVar[dict[str, str]] = {}
     parole_escluse: ClassVar[frozenset[str]] = PAROLE_ESCLUSE_PREDEFINITE
+    testo_link_richiesto: ClassVar[str | None] = None
 
-    def scopri(self, negozi: list[NegozioCatena] | None = None) -> list[VolantinoScoperto]:
+    def pagine_da_leggere(self, negozi: list[NegozioCatena]) -> dict[str, str]:
+        """Zona volantino → pagina ufficiale. Le catene con un volantino per negozio la ridefiniscono."""
         if not self.pagine:
             log.warning("%s: nessuna pagina ufficiale configurata (%s)", self.catena_id, self.note_fonte)
-            return []
+        return self.pagine
+
+    def scopri(self, negozi: list[NegozioCatena]) -> list[VolantinoScoperto]:
+        pagine = self.pagine_da_leggere(negozi)
         volantini: list[VolantinoScoperto] = []
-        for zona, url in self.pagine.items():
-            html = self.get(url).text  # FonteNonAmmessa / RobotsVieta salgono: sono da correggere
+        errori: list[httpx.HTTPError] = []
+        for zona, url in pagine.items():
+            try:
+                html = self.get(url).text  # FonteNonAmmessa / RobotsVieta salgono: sono da correggere
+            except httpx.HTTPError as exc:
+                # Una pagina giù non deve far perdere i volantini delle altre.
+                log.warning("%s: pagina %s non letta: %s", self.catena_id, url, exc)
+                errori.append(exc)
+                continue
             trovati = volantini_da_html(
                 html,
                 url,
@@ -127,8 +150,11 @@ class ConnettorePaginaVolantini(Connettore):
                 zona=zona,
                 host_ammessi=self.host_ammessi,
                 parole_escluse=self.parole_escluse,
+                testo_link_richiesto=self.testo_link_richiesto,
             )
             if not trovati:
                 log.warning("%s: nessun PDF nella pagina %s: il sito potrebbe essere cambiato", self.catena_id, url)
             volantini += trovati
+        if errori and len(errori) == len(pagine):
+            raise errori[0]  # il sito non risponde: è un errore, non "zero volantini"
         return volantini

@@ -21,8 +21,6 @@ fi
 "${PSQL[@]}" -f "$QUI/stub_supabase.sql"
 for f in "$QUI"/../migrations/*.sql; do "${PSQL[@]}" -f "$f"; done
 "${PSQL[@]}" -f "$QUI/../seed.sql"
-"${PSQL[@]}" -f "$QUI/test_schema.sql"
-"${PSQL[@]}" -f "$QUI/test_partner_e_admin.sql"
-"${PSQL[@]}" -f "$QUI/test_spese_e_risparmio.sql"
-"${PSQL[@]}" -f "$QUI/test_niente_carta_fedelta.sql"
-"${PSQL[@]}" -f "$QUI/test_geolocalizzazione.sql"
+for t in schema partner_e_admin spese_e_risparmio niente_carta_fedelta geolocalizzazione robustezza permessi; do
+  "${PSQL[@]}" -f "$QUI/test_$t.sql"
+done

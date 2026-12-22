@@ -3,7 +3,7 @@ import { Linking, Modal, Pressable, StyleSheet, View } from 'react-native';
 import { Badge, Bottone, Icona, Riga, Testo } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { catena, gruppo, negozioPerOfferta, prezzoPerUnita, prodotto } from '@/lib/catalogo';
+import { catena, gruppo, negozioPerOfferta, nomeProdotto, prezzoPerUnita, prodotto } from '@/lib/catalogo';
 import { IconaCategoria } from '@/lib/categorie-ui';
 import { distanza, euro, prezzoUnitario, sconto, validita } from '@/lib/formato';
 import { useCatalogo } from '@/state/catalogo';
@@ -44,7 +44,7 @@ export function FonteModal() {
                   FONTE DEL PREZZO
                 </Testo>
                 <Testo variante="sottotitolo" numberOfLines={2}>
-                  {p ? `${p.marca ? `${p.marca} ` : ''}${p.nome}` : 'Offerta selezionata'}
+                  {p ? nomeProdotto(p) : 'Offerta selezionata'}
                 </Testo>
               </View>
             </Riga>

@@ -7,11 +7,12 @@ import { AvvisoDati, Badge, Bottone, Card, Icona, Riga, Schermata, Testo } from 
 import { Spacing } from '@/constants/theme';
 import type { DatiCatalogo, VoceLista } from '@/data/types';
 import { useTheme } from '@/hooks/use-theme';
-import { gruppo, prodotto } from '@/lib/catalogo';
+import { nomeProdotto } from '@/lib/catalogo';
 import { confrontaLista, type PianoNegozio, type PianoSplit, type RigaConfronto } from '@/lib/confronto';
 import { distanza, euro } from '@/lib/formato';
 import { apriPercorso } from '@/lib/mappe';
 import { etichettaArea } from '@/lib/posizione';
+import { nomeVoce } from '@/lib/voci';
 import { useCatalogo } from '@/state/catalogo';
 import { useLista } from '@/state/lista';
 import { usePosizione } from '@/state/posizione';
@@ -21,7 +22,7 @@ import { useRisparmio } from '@/state/risparmio';
 export default function ConfrontoScreen() {
   const t = useTheme();
   const { voci } = useLista();
-  const { dati } = useCatalogo();
+  const { dati, modalita, caricamento, errore } = useCatalogo();
   const { area, fermateMax, costoKm } = usePosizione();
   const risultato = useMemo(
     () => confrontaLista(dati, voci, { fermateMax, costoKm }),
@@ -37,7 +38,11 @@ export default function ConfrontoScreen() {
         <Testo colore="textSecondary">
           {voci.length === 0
             ? 'Aggiungi qualche prodotto alla lista per vedere il confronto.'
-            : sulTragitto
+            : modalita === 'vuoto'
+              ? caricamento
+                ? 'Sto caricando le offerte della tua zona…'
+                : errore
+              : sulTragitto
               ? 'Nessun supermercato lungo questo tragitto. Prova ad accettare una deviazione più lunga.'
               : 'Nessun supermercato in questo raggio. Prova ad allargarlo o a cambiare punto di partenza.'}
         </Testo>
@@ -80,7 +85,7 @@ export default function ConfrontoScreen() {
         </Riga>
         <NotaTotale piano={migliore} voci={voci.length} />
         <AzioniPiano piano={migliore} dati={dati} />
-        <DettaglioRighe righe={migliore.righe} dati={dati} />
+        <DettaglioRighe righe={migliore.righe} />
       </Card>
 
       {split && <CardSplit split={split} dati={dati} />}
@@ -89,7 +94,7 @@ export default function ConfrontoScreen() {
         <Card tono="surfaceMuted" style={{ gap: Spacing.one }}>
           <Testo variante="piccoloForte">Senza prezzo in zona questa settimana</Testo>
           <Testo variante="piccolo" colore="textSecondary">
-            {vociSenzaPrezzo.map((v) => nomeVoce(dati, v)).join(', ')}: nessun volantino vicino li ha in offerta, quindi
+            {vociSenzaPrezzo.map(etichettaVoce).join(', ')}: nessun volantino vicino li ha in offerta, quindi
             non li contiamo nei totali.
           </Testo>
         </Card>
@@ -152,7 +157,7 @@ function CardSplit({ split, dati }: { split: PianoSplit; dati: DatiCatalogo }) {
             {tappa.righe.length} {tappa.righe.length === 1 ? 'prodotto' : 'prodotti'} · {euro(tappa.totale)}
           </Testo>
           <AzioniPiano piano={tappa} dati={dati} />
-          <DettaglioRighe righe={tappa.righe} dati={dati} />
+          <DettaglioRighe righe={tappa.righe} />
         </View>
       ))}
     </Card>
@@ -194,8 +199,8 @@ function NotaTotale({ piano, voci }: { piano: PianoNegozio; voci: number }) {
 
 /** "Portami lì" e "Ho fatto la spesa qui" (con conferma e annulla). */
 function AzioniPiano({ piano, dati }: { piano: PianoNegozio; dati: DatiCatalogo }) {
-  const { registra, annulla } = useRisparmio();
-  const [registrata, setRegistrata] = useState<{ id: string; risparmio: number } | null>(null);
+  const { registra, annulla, giaRegistrata } = useRisparmio();
+  const registrata = giaRegistrata(piano);
   const comprabile = piano.trovate > 0;
 
   return (
@@ -216,10 +221,7 @@ function AzioniPiano({ piano, dati }: { piano: PianoNegozio; dati: DatiCatalogo 
             Spesa registrata: {euro(registrata.risparmio)} risparmiati
           </Testo>
           <Pressable
-            onPress={() => {
-              annulla(registrata.id);
-              setRegistrata(null);
-            }}
+            onPress={() => annulla(registrata.id)}
             accessibilityRole="button"
             hitSlop={8}>
             <Testo variante="piccoloForte" colore="textSecondary">
@@ -233,10 +235,7 @@ function AzioniPiano({ piano, dati }: { piano: PianoNegozio; dati: DatiCatalogo 
             testo="Ho fatto la spesa qui"
             tipo="secondario"
             icona={{ ios: 'checkmark.circle', md: 'check_circle' }}
-            onPress={() => {
-              const spesa = registra(piano);
-              if (spesa) setRegistrata({ id: spesa.id, risparmio: spesa.risparmio });
-            }}
+            onPress={() => registra(piano)}
           />
         )
       )}
@@ -313,7 +312,7 @@ function AltroNegozio({
         <>
           <NotaTotale piano={r} voci={voci.length} />
           <AzioniPiano piano={r} dati={dati} />
-          <DettaglioRighe righe={r.righe} dati={dati} />
+          <DettaglioRighe righe={r.righe} />
         </>
       )}
     </Card>
@@ -321,7 +320,7 @@ function AltroNegozio({
 }
 
 /** Per ogni voce: l'offerta scelta in questo negozio, o il prezzo stimato se fuori volantino. */
-function DettaglioRighe({ righe, dati }: { righe: RigaConfronto[]; dati: DatiCatalogo }) {
+function DettaglioRighe({ righe }: { righe: RigaConfronto[] }) {
   const t = useTheme();
   return (
     <View style={[stili.dettaglio, { borderTopColor: t.border }]}>
@@ -329,7 +328,7 @@ function DettaglioRighe({ righe, dati }: { righe: RigaConfronto[]; dati: DatiCat
         <Riga key={r.voce.id} style={{ alignItems: 'flex-start', gap: Spacing.three }}>
           <View style={{ flex: 1, gap: 2 }}>
             <Testo variante="piccoloForte" colore={r.offerta ? 'text' : 'textSecondary'}>
-              {r.voce.confezioni} × {r.prodotto ? nomeProdotto(r) : nomeVoce(dati, r.voce)}
+              {r.voce.confezioni} × {r.prodotto ? `${nomeProdotto(r.prodotto)}, ${r.prodotto.formato}` : etichettaVoce(r.voce)}
             </Testo>
             <Riga style={{ flexWrap: 'wrap', gap: Spacing.two }}>
               {r.offerta && <LinkFonte offerta={r.offerta} />}
@@ -350,18 +349,8 @@ function DettaglioRighe({ righe, dati }: { righe: RigaConfronto[]; dati: DatiCat
   );
 }
 
-function nomeProdotto(r: RigaConfronto): string {
-  const p = r.prodotto!;
-  return `${p.marca ? `${p.marca} ` : ''}${p.nome}, ${p.formato}`;
-}
-
-function nomeVoce(dati: DatiCatalogo, voce: VoceLista): string {
-  if (voce.tipo === 'prodotto') {
-    const p = prodotto(dati, voce.prodottoId);
-    return p ? `${p.marca ? `${p.marca} ` : ''}${p.nome}` : 'Prodotto';
-  }
-  const g = gruppo(dati, voce.gruppoId);
-  return g ? `${g.nome} (qualsiasi marca)` : 'Categoria';
+function etichettaVoce(voce: VoceLista): string {
+  return voce.tipo === 'gruppo' ? `${nomeVoce(voce)} (qualsiasi marca)` : nomeVoce(voce);
 }
 
 const stili = StyleSheet.create({

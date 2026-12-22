@@ -34,12 +34,15 @@ import {
   prezzoPerUnita,
   prodotto as trovaProdotto,
 } from '@/lib/catalogo';
+import { FATTORE_STRADA } from '@/lib/posizione';
 import {
   arrotonda,
   prodottiAmmessi,
   type Riferimento,
+  riferimentoConfezione,
   riferimentoOfferta,
   riferimentoZona,
+  type RiferimentoZona,
   risparmio,
   somma,
 } from '@/lib/riferimento';
@@ -60,7 +63,7 @@ export type OpzioniConfronto = {
 
 export const OPZIONI_PREDEFINITE = {
   costoKm: 0.25,
-  fattoreStrada: 1.3,
+  fattoreStrada: FATTORE_STRADA,
   sogliaSplit: 2,
   candidatiSplit: 40,
   fermateMax: 2,
@@ -80,7 +83,7 @@ export type RigaConfronto = {
   costo: number;
   /** Euro risparmiati rispetto al prezzo di riferimento (0 per le righe stimate). */
   risparmio: number;
-  riferimento?: Riferimento;
+  riferimento: Riferimento;
 };
 
 export type PianoNegozio = {
@@ -135,7 +138,7 @@ type Contesto = {
   dati: DatiCatalogo;
   offerte: Offerta[];
   ammessi: Map<string, Set<string>>;
-  zona: Map<string, Riferimento>;
+  zona: Map<string, RiferimentoZona>;
   giro: Giro;
 };
 
@@ -145,15 +148,13 @@ export function confrontaLista(
   opzioni: OpzioniConfronto = {},
 ): RisultatoConfronto {
   const o = { ...OPZIONI_PREDEFINITE, ...opzioni };
-  // Le offerte solo con carta fedeltà non entrano mai (decisione di prodotto): filtro di sicurezza,
-  // il catalogo le ha già tolte all'origine.
-  const offerte = offerteAttive(dati, o.oggi).filter((x) => !x.soloConCarta);
+  const offerte = offerteAttive(dati, o.oggi);
 
   const ammessi = new Map(lista.map((v) => [v.id, prodottiAmmessi(dati, v)]));
-  const zona = new Map<string, Riferimento>();
+  const zona = new Map<string, RiferimentoZona>();
   for (const voce of lista) {
     const ids = ammessi.get(voce.id)!;
-    const rif = riferimentoZona(offerte.filter((x) => ids.has(x.prodottoId)));
+    const rif = riferimentoZona(offerte.filter((x) => ids.has(x.prodottoId)), (x) => quantita(dati, x));
     if (rif) zona.set(voce.id, rif);
   }
   const vociSenzaPrezzo = lista.filter((v) => !zona.has(v.id));
@@ -217,19 +218,24 @@ function riepiloga(
   };
 }
 
+function quantita(dati: DatiCatalogo, o: Offerta): number {
+  return trovaProdotto(dati, o.prodottoId)?.quantita ?? 1;
+}
+
 function rigaPerVoce(ctx: Contesto, voce: VoceLista, offerteNegozio: Offerta[]): RigaConfronto {
   const ids = ctx.ammessi.get(voce.id)!;
-  const zona = ctx.zona.get(voce.id);
+  // `zona` esiste sempre: le voci senza nessun prezzo in zona sono già state escluse.
+  const zona = ctx.zona.get(voce.id)!;
   // Voce "gruppo": l'offerta con il prezzo al kg/litro più basso; a parità, la confezione più economica.
   const migliore = offerteNegozio
     .filter((x) => ids.has(x.prodottoId))
     .sort((a, b) => prezzoPerUnita(ctx.dati, a) - prezzoPerUnita(ctx.dati, b) || a.prezzo - b.prezzo)[0];
 
   if (!migliore) {
-    // Qui `zona` esiste sempre: le voci senza prezzo in zona sono già state escluse.
-    return { voce, stato: 'stimata', costo: arrotonda(zona!.valore * voce.confezioni), risparmio: 0, riferimento: zona };
+    const riferimento = riferimentoConfezione(zona);
+    return { voce, stato: 'stimata', costo: arrotonda(riferimento.valore * voce.confezioni), risparmio: 0, riferimento };
   }
-  const riferimento = riferimentoOfferta(migliore, zona);
+  const riferimento = riferimentoOfferta(migliore, quantita(ctx.dati, migliore), zona);
   return {
     voce,
     stato: 'offerta',

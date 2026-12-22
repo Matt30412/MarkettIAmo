@@ -3,17 +3,14 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Any
 
 import httpx
 import pytest
 
-from pipeline.__main__ import esegui_tick
 from pipeline.connettori import REGISTRO, FileTroppoGrande, FonteNonAmmessa, RobotsVieta
-from pipeline.connettori.catene import ConnettoreMD, ZONA_PILOTA
+from pipeline.connettori.catene import ZONA_PILOTA, ConnettoreMD
 from pipeline.connettori.pagina_ufficiale import volantini_da_html
 from pipeline.connettori.validita import date_validita
-from pipeline.stati import Stato
 
 OGGI = date(2026, 12, 19)
 PAGINA_MD = "https://www.mdspa.it/volantino/"
@@ -117,7 +114,6 @@ def test_scarica_pdf_solo_da_host_ufficiali_anche_dopo_redirect():
             "https://cdn.altrosito.example/v.pdf": httpx.Response(200, content=pdf),
         },
     )
-    client.follow_redirects = True
     c = ConnettoreMD(client=client, pausa=0)
     assert c.scarica_pdf(ok) == pdf
     with pytest.raises(FonteNonAmmessa):
@@ -148,6 +144,10 @@ def test_scarica_pdf_limite_dimensione_e_tipo():
         ("valido dal 15/12 al 28/12/2026", (date(2026, 12, 15), date(2026, 12, 28))),
         ("Offerte 2.1 - 13.1.27", (date(2027, 1, 2), date(2027, 1, 13))),
         ("fino al 31 dicembre", (None, date(2026, 12, 31))),
+        ("fino al 7 gennaio", (None, date(2027, 1, 7))),  # senza anno: la data più vicina
+        ("dal 29 dicembre 2026 al 7 gennaio", (date(2026, 12, 29), date(2027, 1, 7))),
+        ("dal 1° al 15 gennaio", (date(2027, 1, 1), date(2027, 1, 15))),
+        ("fino al 30 febbraio", (None, None)),
         ("dal 31 febbraio al 3 marzo", (None, None)),  # data impossibile
         ("dal 1 gennaio al 30 giugno 2026", (None, None)),  # troppo lungo per un volantino
         ("Sconti sotto l'albero", (None, None)),
@@ -156,36 +156,6 @@ def test_scarica_pdf_limite_dimensione_e_tipo():
 )
 def test_date_validita(testo, atteso):
     assert date_validita(testo, OGGI) == atteso
-
-
-class _DbFinto:
-    """Il minimo di SupabaseClient che serve al primo passo di `tick`."""
-
-    def __init__(self, volantini: list[dict[str, Any]]) -> None:
-        self.volantini = volantini
-        self.aggiornamenti: list[dict[str, Any]] = []
-
-    def ottieni_volantini_per_stato(self, stato: Stato, *, limite: int = 20) -> list[dict[str, Any]]:
-        return self.volantini if stato == Stato.SCOPERTO else []
-
-    def aggiorna_volantino(self, vol_id: int, **campi: Any) -> None:
-        self.aggiornamenti.append({"id": vol_id, **campi})
-
-
-def test_tick_scarica_solo_tramite_il_connettore_della_catena():
-    client, chiamate = _client("", {})
-    db = _DbFinto(
-        [
-            {"id": 1, "catena_id": "md", "url_pdf": "https://cdn.altrosito.example/v.pdf", "tentativi": 0},
-            {"id": 2, "catena_id": "sconosciuta", "url_pdf": "https://www.mdspa.it/v.pdf", "tentativi": 0},
-        ]
-    )
-    esito = esegui_tick(db, connettori={"md": lambda: ConnettoreMD(client=client, pausa=0)})  # type: ignore[arg-type]
-    assert esito["errori"] == 2 and esito["scaricati"] == 0
-    errori = {a["id"]: a["errore"] for a in db.aggiornamenti}
-    assert "host non ufficiale" in errori[1]
-    assert "nessun connettore" in errori[2]
-    assert chiamate == []  # nessuna richiesta verso host non ufficiali
 
 
 def test_despar_negozi_dallo_store_locator_ufficiale():

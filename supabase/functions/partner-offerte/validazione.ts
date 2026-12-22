@@ -5,6 +5,9 @@
 
 export const MAX_OFFERTE_PER_INVIO = 500;
 export const MAX_GIORNI_VALIDITA = 60;
+export const MAX_LUNGHEZZA_TESTO = 500;
+/** Oltre questo non è un prezzo da supermercato (e la colonna del database non lo conterrebbe). */
+export const PREZZO_MASSIMO = 99_999.99;
 export const PREZZO_PLAUSIBILE_MIN = 0.05;
 export const PREZZO_PLAUSIBILE_MAX = 500;
 export const SCONTO_MIN_PERCENTO = 5;
@@ -88,14 +91,46 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 function trimOptionalString(value: unknown): string | null {
-  if (value === null || value === undefined) return null;
-  if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
+}
+
+/** Testo facoltativo: null se assente o vuoto; aggiunge un errore se non è un testo utilizzabile. */
+function testoFacoltativo(item: Record<string, unknown>, campo: string, errori: string[]): string | null {
+  const valore = item[campo];
+  if (valore === undefined || valore === null) return null;
+  if (typeof valore !== 'string') {
+    errori.push(`${campo} deve essere una stringa`);
+    return null;
+  }
+  // I caratteri di controllo non servono in un volantino e Postgres rifiuta \u0000.
+  const testo = valore.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
+  if (testo.length > MAX_LUNGHEZZA_TESTO) {
+    errori.push(`${campo} può avere al massimo ${MAX_LUNGHEZZA_TESTO} caratteri`);
+    return null;
+  }
+  return testo === '' ? null : testo;
+}
+
+/** Prezzo in euro, senza arrotondare: "1.299" (tre decimali) è quasi sempre un errore di formato. */
+function leggiPrezzo(valore: unknown, campo: string, errori: string[]): number | null {
+  if (typeof valore !== 'number' || !Number.isFinite(valore) || valore <= 0) {
+    errori.push(`${campo} deve essere un numero maggiore di 0`);
+    return null;
+  }
+  if (valore > PREZZO_MASSIMO) {
+    errori.push(`${campo} non può superare ${PREZZO_MASSIMO}`);
+    return null;
+  }
+  const arrotondato = round2(valore);
+  if (Math.abs(valore - arrotondato) > 1e-9) {
+    errori.push(`${campo} può avere al massimo 2 decimali`);
+    return null;
+  }
+  return arrotondato;
 }
 
 function isValidHttpsUrl(value: string): boolean {
-  if (!HTTPS_URL_RE.test(value)) return false;
+  if (value.length > 2000 || /[\u0000-\u001f\u007f]/.test(value) || !HTTPS_URL_RE.test(value)) return false;
   try {
     const parsed = new URL(value);
     return parsed.protocol === 'https:' && parsed.hostname.length > 0;
@@ -110,6 +145,7 @@ export function parseIsoDateUtc(value: string): Date | null {
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
+  if (year < 2000) return null;
   const date = new Date(Date.UTC(year, month - 1, day));
   if (
     date.getUTCFullYear() !== year ||
@@ -237,7 +273,7 @@ export function validaRichiestaPartner(body: unknown): EsitoValidazioneRichiesta
   } else {
     const seen = new Set<number>();
     for (const id of body.negozi_ids) {
-      if (typeof id !== 'number' || !Number.isInteger(id) || id <= 0) {
+      if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) {
         errori.push('negozi_ids deve contenere solo interi positivi');
         break;
       }
@@ -277,18 +313,6 @@ function round2(n: number): number {
 }
 
 /**
- * Calcola tutti i controlli non-null per verificare se l'offerta è idonea
- * alla pubblicazione diretta (nessun `false` nei controlli applicabili).
- */
-export function tuttiControlliOk(controlli: ControlliOfferta): boolean {
-  return (
-    controlli.prezzo_plausibile === true &&
-    controlli.date_valide === true &&
-    (controlli.sconto_plausibile === null || controlli.sconto_plausibile === true)
-  );
-}
-
-/**
  * Valida una singola offerta partner rispetto alle regole di prodotto,
  * assenza di campi immagine e isolamento sui soli `negoziAutorizzati`.
  */
@@ -320,7 +344,7 @@ export function validaOffertaPartner(
 
   // 2. Verifica negozio_id e isolamento sui negozi autorizzati
   const rawNegozioId = item.negozio_id;
-  if (typeof rawNegozioId !== 'number' || !Number.isInteger(rawNegozioId) || rawNegozioId <= 0) {
+  if (typeof rawNegozioId !== 'number' || !Number.isSafeInteger(rawNegozioId) || rawNegozioId <= 0) {
     const msg = 'negozio_id deve essere un intero positivo.';
     return {
       ok: false,
@@ -342,8 +366,8 @@ export function validaOffertaPartner(
   const errori: string[] = [];
 
   // 3. Descrizione
-  const descrizione = trimOptionalString(item.descrizione);
-  if (!descrizione) {
+  const descrizione = testoFacoltativo(item, 'descrizione', errori);
+  if (!descrizione && errori.length === 0) {
     errori.push('descrizione è obbligatoria');
   }
 
@@ -352,7 +376,7 @@ export function validaOffertaPartner(
   if (item.prodotto_id !== undefined && item.prodotto_id !== null && item.prodotto_id !== '') {
     if (
       typeof item.prodotto_id !== 'number' ||
-      !Number.isInteger(item.prodotto_id) ||
+      !Number.isSafeInteger(item.prodotto_id) ||
       item.prodotto_id <= 0
     ) {
       errori.push('prodotto_id deve essere un intero positivo');
@@ -362,29 +386,12 @@ export function validaOffertaPartner(
   }
 
   // 5. Prezzo e prezzo_prima
-  let prezzoValido: number | null = null;
-  if (typeof item.prezzo !== 'number' || !Number.isFinite(item.prezzo) || item.prezzo <= 0) {
-    errori.push('prezzo deve essere un numero maggiore di 0');
-  } else {
-    const rounded = round2(item.prezzo);
-    if (rounded <= 0) {
-      errori.push('prezzo deve essere almeno 0.01');
-    } else {
-      prezzoValido = rounded;
-    }
-  }
-
+  const prezzoValido = leggiPrezzo(item.prezzo, 'prezzo', errori);
   let prezzoPrimaValido: number | null = null;
   if (item.prezzo_prima !== undefined && item.prezzo_prima !== null && item.prezzo_prima !== '') {
-    if (typeof item.prezzo_prima !== 'number' || !Number.isFinite(item.prezzo_prima)) {
-      errori.push('prezzo_prima deve essere un numero');
-    } else {
-      const roundedPrima = round2(item.prezzo_prima);
-      if (prezzoValido !== null && roundedPrima <= prezzoValido) {
-        errori.push('prezzo_prima deve essere maggiore di prezzo');
-      } else {
-        prezzoPrimaValido = roundedPrima;
-      }
+    prezzoPrimaValido = leggiPrezzo(item.prezzo_prima, 'prezzo_prima', errori);
+    if (prezzoValido !== null && prezzoPrimaValido !== null && prezzoPrimaValido <= prezzoValido) {
+      errori.push('prezzo_prima deve essere maggiore di prezzo');
     }
   }
 
@@ -420,33 +427,10 @@ export function validaOffertaPartner(
   }
 
   // 9. Campi testuali opzionali
-  const marca =
-    item.marca === undefined || item.marca === null
-      ? null
-      : typeof item.marca === 'string'
-        ? trimOptionalString(item.marca)
-        : (errori.push('marca deve essere una stringa'), null);
-
-  const formato =
-    item.formato === undefined || item.formato === null
-      ? null
-      : typeof item.formato === 'string'
-        ? trimOptionalString(item.formato)
-        : (errori.push('formato deve essere una stringa'), null);
-
-  const ean =
-    item.ean === undefined || item.ean === null
-      ? null
-      : typeof item.ean === 'string'
-        ? trimOptionalString(item.ean)
-        : (errori.push('ean deve essere una stringa'), null);
-
-  const condizioni =
-    item.condizioni === undefined || item.condizioni === null
-      ? null
-      : typeof item.condizioni === 'string'
-        ? trimOptionalString(item.condizioni)
-        : (errori.push('condizioni deve essere una stringa'), null);
+  const marca = testoFacoltativo(item, 'marca', errori);
+  const formato = testoFacoltativo(item, 'formato', errori);
+  const ean = testoFacoltativo(item, 'ean', errori);
+  const condizioni = testoFacoltativo(item, 'condizioni', errori);
 
   if (errori.length > 0) {
     return {

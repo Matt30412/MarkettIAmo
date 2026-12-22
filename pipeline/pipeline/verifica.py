@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import date
 from difflib import SequenceMatcher
-from typing import Literal
 
 from .controlli import da_rivedere, esegui_controlli
-from .estrattori.base import EstrattorePagina
+from .estrattori.base import ErroreEstrattore, EstrattorePagina
 from .modelli import (
     EsitoVerificaIncrociata,
     PaginaRenderizzata,
@@ -16,6 +16,8 @@ from .modelli import (
     RisultatoEstrazione,
 )
 from .normalizza import quantita_da_formato, testo_normalizzato
+
+log = logging.getLogger(__name__)
 
 SOGLIA_CONFIDENZA_DEFAULT = 0.85
 SOGLIA_MATCH_PRODOTTO = 0.45
@@ -35,7 +37,7 @@ def _similarita_prodotto(a: RigaLetta, b: RigaLetta) -> float:
         return 1.0
     token_a = set(sa.split())
     token_b = set(sb.split())
-    jaccard = len(token_a & token_b) / len(token_a | token_b) if (token_a or token_b) else 0.0
+    jaccard = len(token_a & token_b) / len(token_a | token_b)
     seq = SequenceMatcher(None, sa, sb).ratio()
     return 0.5 * jaccard + 0.5 * seq
 
@@ -121,53 +123,44 @@ def verifica_pagina(
     Livello 1: controlli deterministici + cross-check sul `testo_pdf`.
     Livello 2: se una riga fallisce un controllo o ha `confidenza < soglia_confidenza`
                ed è fornito `verificatore`, riesegue sulla pagina e confronta prezzo/formato.
-    Livello 3: assegna `stato = 'da_rivedere'` per check falliti o disaccordo tra modelli,
-               altrimenti `'da_controllare'`.
+    Livello 3: `stato = 'da_rivedere'` se un controllo è fallito, se i due modelli non sono
+               d'accordo o se una riga dubbia non ha avuto una seconda lettura; altrimenti
+               `'da_controllare'`.
     """
-    esiti_per_riga: list[dict[str, bool | None]] = []
-    serve_secondo_modello = False
-
+    valutate: list[tuple[RigaLetta, dict[str, bool | None], bool]] = []
     for riga in estrazione.righe:
         esiti = esegui_controlli(riga, dal=dal, al=al, testo_pdf=pagina.testo_pdf)
-        esiti_per_riga.append(esiti)
         bassa_confidenza = riga.confidenza is not None and riga.confidenza < soglia_confidenza
-        if da_rivedere(esiti) or bassa_confidenza:
-            serve_secondo_modello = True
+        valutate.append((riga, esiti, da_rivedere(esiti) or bassa_confidenza))
 
-    risultato_secondario: RisultatoEstrazione | None = None
-    if serve_secondo_modello and verificatore is not None and estrazione.righe:
-        risultato_secondario = verificatore.estrai(pagina)
+    secondaria: RisultatoEstrazione | None = None
+    if verificatore is not None and any(dubbia for *_, dubbia in valutate):
+        try:
+            secondaria = verificatore.estrai(pagina)
+        except ErroreEstrattore as exc:
+            # La prima lettura resta buona: senza conferma, le righe dubbie vanno a una persona.
+            log.warning("verificatore non disponibile per la pagina %s: %s", pagina.numero, exc)
 
     verificate: list[RigaVerificata] = []
-    for riga, esiti in zip(estrazione.righe, esiti_per_riga, strict=True):
-        bassa_confidenza = riga.confidenza is not None and riga.confidenza < soglia_confidenza
+    for riga, esiti, dubbia in valutate:
         verifica_sec: EsitoVerificaIncrociata | None = None
-
-        if risultato_secondario is not None and (da_rivedere(esiti) or bassa_confidenza):
+        if dubbia and secondaria is not None:
             verifica_sec = confronta_righe(
                 riga,
-                risultato_secondario.righe,
-                modello_verificatore=risultato_secondario.modello,
-                provider_verificatore=risultato_secondario.provider,
+                secondaria.righe,
+                modello_verificatore=secondaria.modello,
+                provider_verificatore=secondaria.provider,
             )
-
-        disaccordo = verifica_sec is not None and (
-            not verifica_sec.accordo_prezzo or not verifica_sec.accordo_formato
-        )
-        stato: Literal["da_controllare", "da_rivedere"] = (
-            "da_rivedere" if (da_rivedere(esiti) or disaccordo) else "da_controllare"
-        )
-
+        confermata = verifica_sec is not None and verifica_sec.accordo_prezzo and verifica_sec.accordo_formato
         verificate.append(
             RigaVerificata(
                 riga=riga,
                 provider=estrazione.provider,
                 modello=estrazione.modello,
                 controlli=esiti,
-                stato=stato,
+                stato="da_rivedere" if da_rivedere(esiti) or (dubbia and not confermata) else "da_controllare",
                 confidenza=riga.confidenza,
                 verifica_secondaria=verifica_sec,
             )
         )
-
     return verificate

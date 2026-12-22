@@ -22,46 +22,25 @@ export function App() {
   const [activeTab, setActiveTab] = useState<AdminTab>('dashboard');
 
   useEffect(() => {
-    if (!isSupabaseConfigured || !supabase) {
-      setAuthLoading(false);
-      return;
-    }
-
-    let active = true;
+    if (!supabase) return;
     const client = supabase;
 
-    client.auth.getSession().then(({ data }) => {
-      if (!active) return;
-      if (data.session && !isAdminUser(data.session)) {
-        void client.auth.signOut();
-        setAuthError(
-          'Sessione rifiutata: l’utente autenticato non ha app_metadata.role = "admin".',
-        );
-        setSession(null);
-      } else {
-        setSession(data.session);
-      }
-      setAuthLoading(false);
-    });
-
+    // Il primo evento arriva subito e porta la sessione salvata, se c'è.
     const { data: sub } = client.auth.onAuthStateChange((_event, nextSession) => {
-      if (!active) return;
+      setAuthLoading(false);
       if (nextSession && !isAdminUser(nextSession)) {
-        void client.auth.signOut();
-        setAuthError(
-          'Accesso negato: questo account non possiede il ruolo admin in app_metadata.role.',
-        );
+        setAuthError('Accesso negato: questo account non ha il ruolo di amministratore.');
         setSession(null);
-      } else {
-        setAuthError(null);
-        setSession(nextSession);
+        // Dentro questa funzione Supabase tiene bloccata la sessione: l'uscita va rimandata.
+        setTimeout(() => void client.auth.signOut(), 0);
+        return;
       }
+      // L'uscita qui sopra genera un evento senza sessione: il messaggio deve restare.
+      if (nextSession) setAuthError(null);
+      setSession(nextSession);
     });
 
-    return () => {
-      active = false;
-      sub.subscription.unsubscribe();
-    };
+    return () => sub.subscription.unsubscribe();
   }, []);
 
   async function handleLogout() {

@@ -1,7 +1,6 @@
 import {
   ArrowRight,
   Building2,
-  Cpu,
   ExternalLink,
   FileSearch,
   FileText,
@@ -10,7 +9,6 @@ import {
   Send,
 } from 'lucide-react';
 import { useAdminData } from '../lib/adminStore';
-import { AI_MODELS_BENCHMARK } from '../lib/demoData';
 import type { AdminTab, StatoVolantino } from '../lib/types';
 
 interface DashboardProps {
@@ -195,53 +193,6 @@ export function Dashboard({ onNavigate }: DashboardProps) {
                   </td>
                 </tr>
               )}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section className="card">
-        <div className="card-header">
-          <div className="card-title-group">
-            <Cpu size={18} />
-            <h2>Confronto Modelli AI · Costi &amp; Affidabilità</h2>
-          </div>
-          <span className="text-muted text-sm">
-            Pipeline ibrida: pre-parsing PDF + estrazione VLM + verifica incrociata
-          </span>
-        </div>
-
-        <div className="table-wrap">
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Modello</th>
-                <th>Ruolo nella pipeline</th>
-                <th>Costo / 1.000 pag.</th>
-                <th>Affidabilità</th>
-                <th>Latenza media</th>
-                <th>Note operative</th>
-              </tr>
-            </thead>
-            <tbody>
-              {AI_MODELS_BENCHMARK.map((m) => (
-                <tr key={m.id}>
-                  <td>
-                    <strong>{m.nome}</strong>
-                  </td>
-                  <td>
-                    <span className={`badge badge-${m.badge === 'primario' ? 'ok' : m.badge === 'incrociata' ? 'info' : m.badge === 'layout' ? 'neutral' : 'warn'}`}>
-                      {m.ruolo}
-                    </span>
-                  </td>
-                  <td className="text-nowrap">
-                    <strong>{m.costoPer1000Pagine}</strong>
-                  </td>
-                  <td>{m.affidabilita}</td>
-                  <td className="text-nowrap">{m.latenzaMedia}</td>
-                  <td className="text-sm">{m.puntiDiForza}</td>
-                </tr>
-              ))}
             </tbody>
           </table>
         </div>

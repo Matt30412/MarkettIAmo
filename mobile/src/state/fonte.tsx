@@ -14,10 +14,7 @@ const FonteContext = createContext<StatoFonte | null>(null);
 
 /** Indica se l'URL punta direttamente a una pagina specifica del PDF o a una scheda offerta partner. */
 export function haLinkPreciso(offerta: Offerta): boolean {
-  if (/\.pdf([?#].*)?#page=\d+/i.test(offerta.urlFonte) || /#page=\d+/i.test(offerta.urlFonte)) {
-    return true;
-  }
-  return offerta.origine === 'partner_api';
+  return offerta.origine === 'partner_api' || /#page=\d+/i.test(offerta.urlFonte);
 }
 
 export function FonteProvider({ children }: { children: ReactNode }) {

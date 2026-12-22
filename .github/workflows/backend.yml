@@ -6,6 +6,10 @@ on:
   pull_request:
     paths: ["pipeline/**", "supabase/**", "admin/**", "mobile/**", ".github/workflows/backend.yml"]
 
+# Il token del workflow può solo leggere il repository.
+permissions:
+  contents: read
+
 jobs:
   pipeline:
     runs-on: ubuntu-latest
@@ -46,8 +50,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Test validazione Edge Function Partner
-        run: node --test supabase/functions/partner-offerte/validazione.test.mjs
+      - name: Test Edge Function Partner
+        run: node --test supabase/functions/partner-offerte/*.test.mjs
 
   admin:
     runs-on: ubuntu-latest

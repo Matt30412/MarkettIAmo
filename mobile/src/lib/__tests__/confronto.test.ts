@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import type { VoceLista } from '@/data/types';
+import { negozioPerOfferta, offerteAttive } from '@/lib/catalogo';
 import { confrontaLista } from '@/lib/confronto';
 
 import { catalogo, OGGI, offerta } from './fixture';
@@ -138,5 +139,42 @@ describe('confrontaLista', () => {
     const r = confrontaLista(catalogo([]), [], base);
     assert.equal(r.split, undefined);
     assert.ok(r.negozi.every((p) => p.totale === 0));
+  });
+});
+
+describe('voci "qualsiasi marca" con confezioni diverse', () => {
+  const lista: VoceLista[] = [{ id: 'v', tipo: 'gruppo', gruppoId: 'pasta', confezioni: 1 }];
+  const dati = catalogo([
+    // spaghetti 500 g, penne 1 kg
+    offerta({ catenaId: 'vicino', prodottoId: 'spaghetti', prezzo: 0.9 }),
+    offerta({ catenaId: 'lontano', prodottoId: 'penne', prezzo: 2, prezzoPrima: 3 }),
+  ]);
+
+  it('il risparmio confronta la stessa quantità, non 500 g con il prezzo di un chilo', () => {
+    const vicino = confrontaLista(dati, lista, { oggi: OGGI }).negozi.find((p) => p.catena.id === 'vicino')!;
+    // riferimento 3 €/kg → 1,50 per 500 g; prima si confrontava 0,90 con 3,00
+    assert.equal(vicino.righe[0].riferimento.valore, 1.5);
+    assert.equal(vicino.risparmio, 0.6);
+  });
+});
+
+describe('dove e quando vale un\'offerta', () => {
+  it('un volantino uscito in anticipo non conta fino al primo giorno', () => {
+    const futura = offerta({
+      catenaId: 'vicino', prodottoId: 'spaghetti', prezzo: 0.5, validaDal: new Date(2026, 11, 20),
+    });
+    const dati = catalogo([futura]);
+    assert.equal(offerteAttive(dati, OGGI).length, 0);
+    assert.equal(offerteAttive(dati, new Date(2026, 11, 20, 8)).length, 1);
+    assert.equal(offerteAttive(dati, new Date(2026, 11, 28, 23)).length, 1);
+  });
+
+  it('non manda mai in un negozio dove l\'offerta non vale', () => {
+    const diretta = offerta({ catenaId: 'vicino', prodottoId: 'spaghetti', prezzo: 1, negozioId: 'n-vicino-2' });
+    const dati = catalogo([diretta]);
+    assert.equal(negozioPerOfferta(dati, diretta)?.id, 'n-vicino-2');
+    assert.equal(negozioPerOfferta(dati, { ...diretta, negozioId: 'chiuso' }), undefined);
+    assert.equal(negozioPerOfferta(dati, { ...diretta, negozioId: null, zonaVolantinoId: 99 }), undefined);
+    assert.equal(negozioPerOfferta(dati, { ...diretta, negozioId: null })?.id, 'n-vicino');
   });
 });

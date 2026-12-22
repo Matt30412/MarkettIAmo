@@ -177,3 +177,21 @@ def test_verifica_check_fallito_senza_verificatore_va_da_rivedere():
     verificate = verifica_pagina(_pagina("Caffè 250 g € 2,99"), estrazione)
     assert verificate[0].controlli["prezzo_presente_nel_testo_pdf"] is False
     assert verificate[0].stato == "da_rivedere"
+
+
+def _riga_dubbia() -> RisultatoEstrazione:
+    riga = RigaLetta(nome="Spaghetti n.5", marca="Barilla", formato="500 g", prezzo=Decimal("0.89"), confidenza=0.5)
+    return RisultatoEstrazione(provider="qwen-vl", modello="m", righe=[riga])
+
+
+def test_riga_dubbia_senza_seconda_lettura_va_a_una_persona():
+    assert verifica_pagina(_pagina(), _riga_dubbia())[0].stato == "da_rivedere"
+
+
+def test_verificatore_giu_non_fa_perdere_la_prima_lettura():
+    verificatore = crea_estrattore(
+        "glm-vl", api_key="k", client=httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(503)))
+    )
+    verificate = verifica_pagina(_pagina(), _riga_dubbia(), verificatore=verificatore)
+    assert [v.stato for v in verificate] == ["da_rivedere"]
+    assert verificate[0].verifica_secondaria is None

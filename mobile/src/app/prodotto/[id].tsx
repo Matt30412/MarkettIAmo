@@ -13,6 +13,7 @@ import {
   catena,
   gruppo,
   negozioPerOfferta,
+  nomeProdotto,
   offerteAttive,
   offerteDelProdotto,
   prezzoPerUnita,
@@ -72,8 +73,7 @@ export default function ProdottoScreen() {
             </Testo>
           )}
           <Testo variante="titolo">
-            {p.marca ? `${p.marca} ` : ''}
-            {p.nome}
+            {nomeProdotto(p)}
           </Testo>
           <Testo colore="textSecondary">{p.formato}</Testo>
         </View>

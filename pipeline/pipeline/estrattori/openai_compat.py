@@ -100,13 +100,7 @@ class EstrattoreOpenAICompat:
         env_url = os.getenv(preset.env_base_url) if preset.env_base_url else None
         self.base_url = (base_url or env_url or preset.base_url).rstrip("/")
 
-        chiave = api_key
-        if not chiave:
-            for env_var in preset.env_chiavi:
-                val = os.getenv(env_var)
-                if val:
-                    chiave = val
-                    break
+        chiave = api_key or next(filter(None, map(os.getenv, preset.env_chiavi)), None)
         if preset.richiede_chiave and not chiave and client is None:
             attese = ", ".join(preset.env_chiavi)
             raise ErroreEstrattore(
@@ -131,10 +125,6 @@ class EstrattoreOpenAICompat:
     def _costruisci_messaggi(self, pagina: PaginaRenderizzata) -> list[dict[str, Any]]:
         prompt_utente = costruisci_prompt_pagina(pagina)
         if self.solo_testo:
-            if not pagina.testo_pdf:
-                raise ErroreEstrattore(
-                    f"Il modello solo-testo '{self.modello}' richiede testo_pdf sulla pagina {pagina.numero}"
-                )
             return [
                 {"role": "system", "content": PROMPT_SISTEMA_VOLANTINO},
                 {"role": "user", "content": prompt_utente},
@@ -154,11 +144,13 @@ class EstrattoreOpenAICompat:
 
     @staticmethod
     def _estrai_testo_risposta(payload: dict[str, Any]) -> str:
-        choices = payload.get("choices")
+        choices = payload.get("choices") if isinstance(payload, dict) else None
         if not isinstance(choices, list) or not choices:
             raise ErroreEstrattore("Risposta OpenAI-compat priva di 'choices'")
-        msg = choices[0].get("message", {})
-        content = msg.get("content")
+        scelta = choices[0] if isinstance(choices[0], dict) else {}
+        if scelta.get("finish_reason") == "length":
+            raise ErroreEstrattore("Risposta del modello troncata: mancherebbero offerte della pagina")
+        content = (scelta.get("message") or {}).get("content")
         if isinstance(content, str):
             return content
         if isinstance(content, list):
@@ -168,12 +160,9 @@ class EstrattoreOpenAICompat:
 
     def estrai(self, pagina: PaginaRenderizzata) -> RisultatoEstrazione:
         if self.solo_testo and not pagina.testo_pdf:
-            return RisultatoEstrazione(
-                provider=self.provider,
-                modello=self.modello,
-                righe=[],
-                dati_grezzi={"avviso": "nessun testo_pdf disponibile per estrazione solo-testo"},
-                latenza_ms=0,
+            # Non è "pagina senza offerte": questo modello non può leggerla.
+            raise ErroreEstrattore(
+                f"Il modello solo-testo '{self.modello}' richiede testo_pdf sulla pagina {pagina.numero}"
             )
 
         inizio = time.monotonic()
@@ -202,7 +191,10 @@ class EstrattoreOpenAICompat:
 
         latenza_ms = int((time.monotonic() - inizio) * 1000)
         testo_modello = self._estrai_testo_risposta(payload)
-        righe, grezzi = parsa_righe_json(testo_modello)
+        try:
+            righe, grezzi = parsa_righe_json(testo_modello)
+        except ValueError as exc:
+            raise ErroreEstrattore(f"Risposta di '{self.provider}' ({self.modello}) illeggibile: {exc}") from exc
         return RisultatoEstrazione(
             provider=self.provider,
             modello=self.modello,

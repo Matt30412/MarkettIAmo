@@ -14,8 +14,9 @@ create or replace function public.fattore_strada() returns numeric
   language sql immutable parallel safe
   return 1.3;
 
-create or replace function public.punto_valido(lat double precision, lng double precision) returns geography
-  language plpgsql immutable parallel safe as $$
+create or replace function public.punto_valido(lat double precision, lng double precision)
+returns extensions.geography
+  language plpgsql immutable parallel safe set search_path = extensions as $$
 begin
   if lat is null or lng is null or lat not between -90 and 90 or lng not between -180 and 180
      or lat = 'NaN'::double precision or lng = 'NaN'::double precision then
@@ -28,9 +29,9 @@ end $$;
 -- tragitto, deviazione in km di strada), catene, offerte valide in quei negozi, prodotti, gruppi,
 -- disclaimer e versione. Ogni offerta ha url_fonte; nessun campo immagine; mai offerte solo con carta.
 create or replace function public.componi_pacchetto(
-  p_negozi bigint[], p_partenza geography, p_arrivo geography, p_area jsonb
+  p_negozi bigint[], p_partenza extensions.geography, p_arrivo extensions.geography, p_area jsonb
 ) returns jsonb
-  language sql stable set search_path = public as $$
+  language sql stable set search_path = public, extensions as $$
   with vicini as (
     select n.*,
            st_distance(n.posizione, p_partenza) / 1000.0 as distanza_km,
@@ -43,18 +44,9 @@ create or replace function public.componi_pacchetto(
   ),
   valide as (
     select o.* from offerte o
-    where not o.nascosta and current_date between o.valida_dal and o.valida_al
-      -- Decisione di prodotto (M, 2026-12-19): niente offerte valide solo con la carta fedeltà.
-      and not o.solo_con_carta
-      and (
-        (o.negozio_id is not null and exists (select 1 from vicini v where v.id = o.negozio_id))
-        or
-        (o.negozio_id is null and exists (
-          select 1 from vicini v
-          where v.catena_id = o.catena_id
-            and (o.zona_volantino_id is null or v.zona_volantino_id = o.zona_volantino_id)
-        ))
-      )
+    where not o.nascosta and oggi() between o.valida_dal and o.valida_al
+      and exists (select 1 from negozi n
+                  where n.attivo and n.id = any(p_negozi) and offerta_valida_in_negozio(o, n))
   )
   select jsonb_build_object(
     'versione', versione_dati(),
@@ -94,11 +86,11 @@ create or replace function public.componi_pacchetto(
   );
 $$;
 
--- "Vicino a me": stessa firma di prima (le app già installate continuano a funzionare).
+-- "Vicino a me".
 create or replace function public.pacchetto_zona(
   lat double precision, lng double precision, raggio_km int default 10
 ) returns jsonb
-  language plpgsql stable set search_path = public as $$
+  language plpgsql stable set search_path = public, extensions as $$
 declare
   v_punto geography := punto_valido(lat, lng);
   v_raggio int := least(greatest(coalesce(raggio_km, 10), 1), 25);
@@ -118,7 +110,7 @@ create or replace function public.pacchetto_tragitto(
   lat_arrivo double precision, lng_arrivo double precision,
   deviazione_km numeric default 3
 ) returns jsonb
-  language plpgsql stable set search_path = public as $$
+  language plpgsql stable set search_path = public, extensions as $$
 declare
   v_p geography := punto_valido(lat_partenza, lng_partenza);
   v_a geography := punto_valido(lat_arrivo, lng_arrivo);
@@ -144,9 +136,7 @@ begin
                        'deviazione_km', v_dev));
 end $$;
 
-revoke execute on function public.componi_pacchetto(bigint[], geography, geography, jsonb) from public;
-revoke execute on function public.punto_valido(double precision, double precision) from public;
-grant execute on function public.componi_pacchetto(bigint[], geography, geography, jsonb) to anon, authenticated;
+grant execute on function public.componi_pacchetto(bigint[], extensions.geography, extensions.geography, jsonb) to anon, authenticated;
 grant execute on function public.punto_valido(double precision, double precision) to anon, authenticated;
 grant execute on function public.fattore_strada() to anon, authenticated;
 grant execute on function public.pacchetto_zona(double precision, double precision, int) to anon, authenticated;

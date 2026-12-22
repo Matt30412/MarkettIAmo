@@ -18,6 +18,7 @@ from pipeline.estrattori import (
     estrai_testo_da_mineru_json,
     parsa_righe_json,
 )
+from pipeline.estrattori.base import parsa_decimale
 from pipeline.modelli import PaginaRenderizzata
 from pipeline.pdf_renderer import DipendenzePdfMancanti, renderizza_pdf
 
@@ -253,9 +254,16 @@ def test_pdf_renderer_con_mock_librerie(monkeypatch):
         def to_pil(self) -> FakePil:
             return FakePil()
 
+        def close(self) -> None: ...
+
     class FakePage:
         def render(self, scale: float = 1.0) -> FakeBitmap:
             return FakeBitmap()
+
+        def get_size(self) -> tuple[float, float]:
+            return (288.0, 432.0)
+
+        def close(self) -> None: ...
 
     class FakePdfDoc:
         def __init__(self, data: bytes) -> None:
@@ -266,6 +274,8 @@ def test_pdf_renderer_con_mock_librerie(monkeypatch):
 
         def __getitem__(self, idx: int) -> FakePage:
             return self._pages[idx]
+
+        def close(self) -> None: ...
 
     class FakePlumberPage:
         def extract_text(self) -> str:
@@ -292,3 +302,47 @@ def test_pdf_renderer_con_mock_librerie(monkeypatch):
     assert pagine[0].altezza == 1200
     assert pagine[0].testo_pdf == "Barilla Spaghetti 500 g € 0,89"
     assert pagine[0].hash_immagine == hashlib.sha256(pagine[0].png_bytes).hexdigest()
+
+
+@pytest.mark.parametrize(
+    ("testo", "atteso"),
+    [
+        ("1,29 €", "1.29"),
+        ("€ 1.299,50", "1299.50"),
+        ("1,299.50", "1299.50"),
+        ("1,29 al kg", "1.29"),
+        (2.5, "2.5"),
+        ("2 x 1,50", None),  # ambiguo: prima diventava 21,50
+        ("1,29 €/500 g", None),  # prima diventava 1,29500
+        ("-2,00", None),
+        ("gratis", None),
+        (float("nan"), None),
+        (True, None),
+    ],
+)
+def test_parsa_decimale(testo, atteso):
+    assert parsa_decimale(testo) == (Decimal(atteso) if atteso else None)
+
+
+def _estrai_con_risposta(contenuto: str, **scelta) -> list:
+    risposta = {"choices": [{"message": {"content": contenuto}, **scelta}]}
+    client = httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, json=risposta)))
+    return crea_estrattore("qwen-vl", api_key="k", client=client).estrai(_pagina()).righe
+
+
+def test_risposta_illeggibile_o_troncata_non_sembra_una_pagina_vuota():
+    assert _estrai_con_risposta("[]") == []  # pagina davvero senza offerte
+    with pytest.raises(ErroreEstrattore, match="illeggibile"):
+        _estrai_con_risposta("Mi dispiace, non riesco a leggere l'immagine.")
+    with pytest.raises(ErroreEstrattore, match="illeggibile"):
+        _estrai_con_risposta('{"errore": "immagine vuota"}')
+    with pytest.raises(ErroreEstrattore, match="troncata"):
+        _estrai_con_risposta('[{"nome": "Pasta", "prezzo": 1}]', finish_reason="length")
+
+
+def test_mineru_distingue_prezzo_barrato_e_prezzo_al_kg():
+    prima, al_kg = estrai_righe_da_markdown(
+        "Biscotti 350 g prima € 2,99 ora € 1,99\nPasta Garofalo 500 g € 1,29 € 2,58/kg"
+    )
+    assert (prima.prezzo, prima.prezzo_prima) == (Decimal("1.99"), Decimal("2.99"))
+    assert (al_kg.prezzo, al_kg.prezzo_prima, al_kg.prezzo_unitario) == (Decimal("1.29"), None, Decimal("2.58"))

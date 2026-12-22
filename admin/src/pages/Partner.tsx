@@ -19,6 +19,7 @@ import { ControlliPills } from '../components/ControlliPills';
 import { ProductSelector } from '../components/ProductSelector';
 import { useAdminData, type GeneratedKeyResult } from '../lib/adminStore';
 import type { LivelloFiducia, MetodoVerifica, StatoPartner } from '../lib/types';
+import { formattaPrezzo } from '../lib/util';
 
 type PartnerSubTab = 'identita' | 'chiavi' | 'invii';
 
@@ -80,7 +81,8 @@ export function Partner() {
     setLivelloFiducia(activePartner.livello_fiducia);
     setNoteVerifica(activePartner.note_verifica ?? '');
     setApprovaNegoziBulk(true);
-  }, [activePartner]);
+    // Solo quando cambia il partner: un aggiornamento dei dati non deve cancellare il modulo.
+  }, [activePartner?.id]);
 
   const activePartnerNegozi = useMemo(
     () =>
@@ -93,18 +95,15 @@ export function Partner() {
   async function handleVerificaPartner(stato: StatoPartner) {
     if (!activePartner) return;
     setBusyPartner(true);
-    try {
-      await verificaPartner({
-        partnerId: activePartner.id,
-        stato,
-        livelloFiducia,
-        metodoVerifica: metodoVerifica || null,
-        note: noteVerifica,
-        approvaNegozi: approvaNegoziBulk,
-      });
-    } finally {
-      setBusyPartner(false);
-    }
+    await verificaPartner({
+      partnerId: activePartner.id,
+      stato,
+      livelloFiducia,
+      metodoVerifica: metodoVerifica || null,
+      note: noteVerifica,
+      approvaNegozi: approvaNegoziBulk,
+    });
+    setBusyPartner(false);
   }
 
   // --- Sub-tab 2: Chiavi API ---
@@ -130,15 +129,14 @@ export function Partner() {
     if (!keyPartnerId || !keyNome.trim()) return;
     setBusyKey(true);
     setCopiedKey(false);
-    try {
-      const scadeIso = keyScadenza ? new Date(`${keyScadenza}T23:59:59Z`).toISOString() : null;
-      const result = await generaChiaveApi(Number(keyPartnerId), keyNome.trim(), scadeIso);
+    const scadeIso = keyScadenza ? new Date(`${keyScadenza}T23:59:59`).toISOString() : null;
+    const result = await generaChiaveApi(Number(keyPartnerId), keyNome.trim(), scadeIso);
+    if (result) {
       setGeneratedKey(result);
       setKeyNome('');
       setKeyScadenza('');
-    } finally {
-      setBusyKey(false);
     }
+    setBusyKey(false);
   }
 
   async function handleCopyRawKey() {
@@ -169,11 +167,8 @@ export function Partner() {
     }
     setInvioErrors((prev) => ({ ...prev, [invioId]: '' }));
     setBusyInvioId(invioId);
-    try {
-      await approvaInvioPartner(invioId, chosenProd);
-    } finally {
-      setBusyInvioId(null);
-    }
+    await approvaInvioPartner(invioId, chosenProd);
+    setBusyInvioId(null);
   }
 
   async function handleRifiutaInvio(invioId: number) {
@@ -187,11 +182,8 @@ export function Partner() {
     }
     setInvioErrors((prev) => ({ ...prev, [invioId]: '' }));
     setBusyInvioId(invioId);
-    try {
-      await rifiutaInvioPartner(invioId, motivo);
-    } finally {
-      setBusyInvioId(null);
-    }
+    await rifiutaInvioPartner(invioId, motivo);
+    setBusyInvioId(null);
   }
 
   return (
@@ -744,10 +736,10 @@ export function Partner() {
                     </div>
 
                     <div className="invio-price-box">
-                      <div className="invio-price">€ {Number(invio.prezzo).toFixed(2)}</div>
+                      <div className="invio-price">{formattaPrezzo(invio.prezzo)}</div>
                       {invio.prezzo_prima !== null && (
                         <div className="invio-old-price">
-                          € {Number(invio.prezzo_prima).toFixed(2)}
+                          {formattaPrezzo(invio.prezzo_prima)}
                         </div>
                       )}
                       {invio.solo_con_carta && (

@@ -8,6 +8,8 @@ MAX_TENTATIVI = 3
 
 
 class Stato(StrEnum):
+    """In ordine di lavorazione. I passaggi li fanno `tick.py` e il pannello admin (pubblicazione)."""
+
     SCOPERTO = "scoperto"
     SCARICATO = "scaricato"
     PAGINE_PRONTE = "pagine_pronte"
@@ -17,28 +19,6 @@ class Stato(StrEnum):
     IN_REVISIONE = "in_revisione"
     PUBBLICATO = "pubblicato"
     ERRORE = "errore"
-
-
-SUCCESSIVO: dict[Stato, Stato] = {
-    Stato.SCOPERTO: Stato.SCARICATO,
-    Stato.SCARICATO: Stato.PAGINE_PRONTE,
-    Stato.PAGINE_PRONTE: Stato.IN_LETTURA,
-    Stato.IN_LETTURA: Stato.LETTO,
-    Stato.LETTO: Stato.CONTROLLATO,
-    Stato.CONTROLLATO: Stato.IN_REVISIONE,
-    Stato.IN_REVISIONE: Stato.PUBBLICATO,
-}
-
-
-class TransizioneNonValida(ValueError):
-    pass
-
-
-def avanza(attuale: Stato) -> Stato:
-    try:
-        return SUCCESSIVO[attuale]
-    except KeyError:
-        raise TransizioneNonValida(f"nessun passo dopo '{attuale}'") from None
 
 
 def dopo_errore(attuale: Stato, tentativi: int) -> tuple[Stato, int]:

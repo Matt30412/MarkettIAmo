@@ -45,7 +45,7 @@ python -m pipeline tick --provider qwen-vl --verificatore glm-vl
 
 | Modulo | Cosa fa | Stato |
 | --- | --- | --- |
-| `modelli.py` | Modelli Pydantic (`RigaLetta`, `PaginaRenderizzata`, `RisultatoEstrazione`, `EsitoVerificaIncrociata`, `RigaVerificata`, `OffertaPubblica`) | Pronto |
+| `modelli.py` | Modelli Pydantic (`RigaLetta`, `PaginaRenderizzata`, `RisultatoEstrazione`, `EsitoVerificaIncrociata`, `RigaVerificata`) | Pronto |
 | `normalizza.py` | `"6 x 1,5 l"` → `9 l`, testo normalizzato per gli alias | Pronto |
 | `pdf_renderer.py` | Rendering PNG pagine con `pypdfium2`, SHA-256 e testo nativo con `pdfplumber` | Pronto |
 | `estrattori/` | Client OpenAI-compatible multi-provider + adapter MinerU + parser JSON resiliente | Pronto |
@@ -53,6 +53,7 @@ python -m pipeline tick --provider qwen-vl --verificatore glm-vl
 | `verifica.py` | Verifica a 3 livelli con secondo modello verificatore su check falliti o `confidenza < 0.85` | Pronto |
 | `supabase_client.py` | Client HTTPX sincrono verso PostgREST e Storage privato `volantini` | Pronto |
 | `stati.py` | Macchina a stati dei volantini | Pronto |
+| `tick.py` | Un giro completo: scopre, scarica, legge, controlla. Più giri insieme non si pestano i piedi e quelli interrotti ripartono | Pronto |
 | `connettori/base.py` | Regole comuni: host ufficiali, robots.txt, pause, download PDF in streaming con limite | Pronto |
 | `connettori/crai.py` | Anagrafica negozi e link PDF ufficiali | Pronto (struttura verificata) |
 | `connettori/pagina_ufficiale.py` | Connettore generico "pagina ufficiale con link ai PDF" + date di validità dal titolo | Pronto |

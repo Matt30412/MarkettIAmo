@@ -184,7 +184,7 @@ create table volantini (
   catena_id text not null references catene,
   zona_volantino_id bigint references zone_volantino,
   url_fonte text not null,
-  hash_pdf text not null unique,        -- stesso PDF = stesso volantino, non si rilegge
+  hash_pdf text,                         -- unico per catena e zona: lo stesso PDF non si rilegge
   valido_dal date, valido_al date,
   stato text not null default 'scoperto',  -- vedi macchina a stati, §5
   errore text,
@@ -272,12 +272,13 @@ Nessun server applicativo: l'app chiama Supabase direttamente. Le letture comple
 
 | Chiamata | Tipo | Chi | Cosa restituisce |
 | --- | --- | --- | --- |
-| `pacchetto_zona(lat, lng, raggio_km)` | RPC, lettura | App | Negozi vicini (il più vicino per catena), offerte valide di quelle catene/zone, i prodotti e i gruppi citati, `versione` |
+| `pacchetto_zona(lat, lng, raggio_km)` | RPC, lettura | App | Negozi vicini, offerte valide di quelle catene/zone, i prodotti e i gruppi citati, `versione` |
 | `versione_zona(lat, lng, raggio_km)` | RPC, lettura | App | Solo il numero di versione: l'app riscarica il pacchetto solo se è cambiato |
 | `cerca_prodotti(testo, limite)` | RPC, lettura | App | Prodotti del catalogo (anche non in offerta), per aggiungerli alla lista |
 | `voci_lista` | Tabella, RLS | App | La lista sincronizzata (facoltativa nell'MVP, necessaria per le notifiche v0.2) |
 | `segnalazioni` | Tabella, RLS, insert | App | Nuova segnalazione; max 20 al giorno per utente (controllo nella policy) |
-| `approva_righe(ids[])`, `pubblica_volantino(id)` | RPC, ruolo admin | Pannello | Pubblicazione transazionale: righe approvate → `offerte`, nuova riga in `pubblicazioni` |
+| `approva_riga_estratta(…)`, `scarta_riga_estratta(…)` | RPC, ruolo admin | Pannello | Pubblicazione transazionale: riga approvata → `offerte`, nuova riga in `pubblicazioni`. Una riga si lavora una volta sola |
+| `registra_invii_partner(…)` | RPC, solo service role | Edge Function `partner-offerte` | Offerte dei partner in un'unica transazione; la stessa richiesta ripetuta non crea doppioni |
 
 Esempio di contratto per la chiamata principale:
 
@@ -434,6 +435,9 @@ Con i file statici la lettura non tocca più il database: 150 richieste/s divent
 - Bucket dello Storage privati: i PDF e le pagine non sono mai serviti all'app (vincolo legale sulle immagini).
 - Accesso anonimo al primo avvio, collegabile più tardi a email/Apple/Google. "Elimina i miei dati" cancella utente, lista e segnalazioni.
 - Posizione: mai salvata; arrotondata nelle richieste.
+- Database: estensioni nello schema `extensions`; nessuna funzione eseguibile per default (permessi dati uno per uno); le segnalazioni e le accettazioni del disclaimer prendono data e stato dal server anche se inserite direttamente via API; tetto di 500 voci per lista; ogni modifica alle offerte pubblicate finisce in `registro_offerte` (solo admin).
+- Pipeline: scarica solo in https dai domini ufficiali della catena (`host_ammessi`), controlla dominio e robots.txt a ogni redirect, max 60 MB, solo file che iniziano con `%PDF-`. robots.txt in errore 5xx = non si legge (RFC 9309).
+- CI con token in sola lettura; Dependabot per pip, npm e GitHub Actions.
 - v0.3, carte fedeltà: foto in un bucket privato per utente, numeri della carta cifrati, cancellabili.
 
 ---
