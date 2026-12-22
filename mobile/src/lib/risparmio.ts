@@ -10,6 +10,7 @@
  * lato server `public.riepilogo_risparmio`.
  */
 import type { PianoNegozio } from '@/lib/confronto';
+import { stessoGiorno } from '@/lib/formato';
 import { type FonteRiferimento, somma } from '@/lib/riferimento';
 
 export type RigaSpesa = {
@@ -33,6 +34,8 @@ export type SpesaRegistrata = {
   risparmio: number;
   /** Id della spesa su Supabase, quando sincronizzata. */
   idServer?: number;
+  /** Il server l'ha rifiutata per sempre (es. offerta corretta nel frattempo): resta solo sul telefono. */
+  rifiutata?: true;
 };
 
 export type RiepilogoMese = {
@@ -56,8 +59,8 @@ export function spesaDaPiano(piano: PianoNegozio, quando: Date, id: string): Spe
             prodottoId: r.offerta.prodottoId,
             confezioni: r.voce.confezioni,
             prezzo: r.offerta.prezzo,
-            riferimento: r.riferimento?.valore ?? null,
-            fonteRiferimento: r.riferimento?.fonte ?? null,
+            riferimento: r.riferimento.valore,
+            fonteRiferimento: r.riferimento.fonte,
             risparmio: r.risparmio,
           },
         ]
@@ -98,6 +101,43 @@ export function risparmioTotale(spese: readonly SpesaRegistrata[]): number {
   return somma(spese.map((s) => s.risparmio));
 }
 
+/** Una spesa già registrata oggi con le stesse offerte nello stesso negozio (doppio tocco, o ritorno sulla schermata). */
+export function trovaUguale(
+  spese: readonly SpesaRegistrata[],
+  nuova: SpesaRegistrata,
+): SpesaRegistrata | undefined {
+  const firma = (s: SpesaRegistrata) =>
+    s.righe.map((r) => `${r.offertaId}x${r.confezioni}`).sort().join(',');
+  const giorno = new Date(nuova.registrataIl);
+  return spese.find(
+    (s) => s.negozioId === nuova.negozioId && stessoGiorno(new Date(s.registrataIl), giorno) && firma(s) === firma(nuova),
+  );
+}
+
+/** Il server accetta spese fino a 7 giorni fa. Un'ora di margine per orologi non precisi. */
+const MAX_RITARDO_MS = (7 * 24 - 1) * 3_600_000;
+const SOLO_CIFRE = /^\d+$/;
+
+/** Le spese da mandare al server. Quelle della modalità demo hanno id inventati e restano qui. */
+export function daInviare(spese: readonly SpesaRegistrata[], adesso = new Date()): SpesaRegistrata[] {
+  return spese.filter(
+    (s) =>
+      s.idServer === undefined &&
+      !s.rifiutata &&
+      adesso.getTime() - Date.parse(s.registrataIl) < MAX_RITARDO_MS &&
+      SOLO_CIFRE.test(s.negozioId) &&
+      s.righe.every((r) => SOLO_CIFRE.test(r.offertaId)),
+  );
+}
+
+/**
+ * Errori che un nuovo tentativo non risolve: dati rifiutati (classi SQLSTATE 22 e 23) o offerta non
+ * più esistente. Rete, accesso e limite giornaliero invece si ritentano.
+ */
+export function erroreDefinitivo(codice: string | undefined): boolean {
+  return codice !== undefined && (/^2[23]/.test(codice) || codice === 'P0002');
+}
+
 /** Validazione difensiva dei dati letti dalla memoria del telefono (versioni vecchie, corruzione). */
 export function eSpesaValida(x: unknown): x is SpesaRegistrata {
   if (typeof x !== 'object' || x === null) return false;
@@ -109,8 +149,15 @@ export function eSpesaValida(x: unknown): x is SpesaRegistrata {
     typeof s.negozioId === 'string' &&
     typeof s.catenaId === 'string' &&
     Array.isArray(s.righe) &&
-    typeof s.totale === 'number' &&
-    typeof s.risparmio === 'number' &&
-    s.risparmio >= 0
+    s.righe.every(eRigaValida) &&
+    Number.isFinite(s.totale) &&
+    Number.isFinite(s.risparmio) &&
+    (s.risparmio as number) >= 0
   );
+}
+
+function eRigaValida(x: unknown): boolean {
+  if (typeof x !== 'object' || x === null) return false;
+  const r = x as Record<string, unknown>;
+  return typeof r.offertaId === 'string' && typeof r.prodottoId === 'string' && Number.isFinite(r.confezioni);
 }

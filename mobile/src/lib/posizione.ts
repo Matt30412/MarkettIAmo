@@ -21,6 +21,14 @@ export type Punto = {
   fonte: FontePunto;
 };
 
+/** Un punto letto dalla memoria del telefono è utilizzabile? */
+export function ePunto(x: unknown): x is Punto {
+  if (typeof x !== 'object' || x === null) return false;
+  const p = x as Record<string, unknown>;
+  const entro = (v: unknown, max: number) => typeof v === 'number' && Math.abs(v) <= max;
+  return typeof p.nome === 'string' && typeof p.fonte === 'string' && entro(p.lat, 90) && entro(p.lng, 180);
+}
+
 export type Area =
   | { tipo: 'vicino'; centro: Punto; raggioKm: number }
   | { tipo: 'tragitto'; partenza: Punto; arrivo: Punto; deviazioneMaxKm: number };
@@ -48,10 +56,6 @@ export const COMUNI: readonly Punto[] = [
 ];
 
 export const PUNTO_PREDEFINITO: Punto = COMUNI[0];
-
-export function areaPredefinita(): Area {
-  return { tipo: 'vicino', centro: PUNTO_PREDEFINITO, raggioKm: RAGGIO_PREDEFINITO_KM };
-}
 
 /** Il punto da cui si parte: il centro, o la partenza del tragitto. */
 export function partenza(area: Area): Punto {

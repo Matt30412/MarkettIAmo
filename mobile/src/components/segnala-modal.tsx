@@ -5,7 +5,7 @@ import { Bottone, Card, Chip, Icona, Riga, Testo } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/theme';
 import type { MotivoSegnalazione, Offerta } from '@/data/types';
 import { useTheme } from '@/hooks/use-theme';
-import { prodotto } from '@/lib/catalogo';
+import { nomeProdotto, prodotto } from '@/lib/catalogo';
 import { euro } from '@/lib/formato';
 import { type EsitoSegnalazione, useCatalogo } from '@/state/catalogo';
 
@@ -110,7 +110,7 @@ function SegnalaContenuto({
           keyboardShouldPersistTaps="handled">
           <View style={{ gap: Spacing.half }}>
             <Testo variante="corpoForte">
-              {p ? `${p.marca ? `${p.marca} ` : ''}${p.nome}` : 'Offerta selezionata'}
+              {p ? nomeProdotto(p) : 'Offerta selezionata'}
             </Testo>
             <Testo variante="piccolo" colore="textSecondary">
               Prezzo indicato: {euro(offerta.prezzo)} · {offerta.fonte}

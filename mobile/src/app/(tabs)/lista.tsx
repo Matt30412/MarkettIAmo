@@ -9,6 +9,7 @@ import { gruppo, prodotto } from '@/lib/catalogo';
 import { IconaCategoria } from '@/lib/categorie-ui';
 import { confrontaLista } from '@/lib/confronto';
 import { distanza, euro } from '@/lib/formato';
+import { MAX_CONFEZIONI, nomeVoce } from '@/lib/voci';
 import { useCatalogo } from '@/state/catalogo';
 import { useLista } from '@/state/lista';
 import { usePosizione } from '@/state/posizione';
@@ -104,15 +105,7 @@ function VoceRiga({ voce }: { voce: VoceLista }) {
   const { dati } = useCatalogo();
   const p = voce.tipo === 'prodotto' ? prodotto(dati, voce.prodottoId) : undefined;
   const g = voce.tipo === 'gruppo' ? gruppo(dati, voce.gruppoId) : gruppo(dati, p?.gruppoId ?? '');
-  const titolo = p
-    ? `${p.marca ? `${p.marca} ` : ''}${p.nome}`
-    : (g?.nome ?? (voce.tipo === 'prodotto' ? `Prodotto (${voce.prodottoId})` : `Categoria (${voce.gruppoId})`));
-  const dettaglio = p
-    ? p.formato
-    : g
-      ? `Qualsiasi marca · al ${g.unita === 'pz' ? 'pezzo' : g.unita}`
-      : 'Non in offerta questa settimana';
-
+  const nonInOfferta = voce.tipo === 'prodotto' ? !p : !g;
   const apri = () => {
     if (p) router.push({ pathname: '/prodotto/[id]', params: { id: p.id } });
   };
@@ -122,9 +115,9 @@ function VoceRiga({ voce }: { voce: VoceLista }) {
       <Riga style={{ gap: Spacing.three }}>
         <IconaCategoria categoria={g?.id ?? p?.gruppoId} size={38} />
         <Pressable style={{ flex: 1, gap: 2 }} onPress={apri} disabled={!p}>
-          <Testo variante="corpoForte">{titolo}</Testo>
+          <Testo variante="corpoForte">{nomeVoce(voce)}</Testo>
           <Testo variante="piccolo" colore="textSecondary">
-            {dettaglio}
+            {[voce.dettaglio, nonInOfferta ? 'non in offerta ora' : null].filter(Boolean).join(' · ')}
           </Testo>
         </Pressable>
         <Riga>
@@ -141,6 +134,7 @@ function VoceRiga({ voce }: { voce: VoceLista }) {
             etichetta="Una confezione in più"
             icona={{ ios: 'plus', md: 'add' }}
             onPress={() => cambiaConfezioni(voce.id, 1)}
+            disabilitato={voce.confezioni >= MAX_CONFEZIONI}
           />
           <BottoneTondo
             etichetta="Togli dalla lista"

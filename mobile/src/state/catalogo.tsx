@@ -1,29 +1,25 @@
 /**
- * Stato globale del catalogo: legge l'area scelta da Supabase (`pacchetto_zona` o `pacchetto_tragitto`)
- * con verifica della versione (`versione_dati`), cache locale su AsyncStorage,
- * accettazione versionata del disclaimer, segnalazione errori e fallback demo offline.
+ * Stato globale del catalogo: legge l'area scelta da Supabase (`pacchetto_zona` o `pacchetto_tragitto`),
+ * ne tiene una copia sul telefono per quando manca la rete, registra l'accettazione del disclaimer
+ * e invia le segnalazioni.
+ *
+ * I dati di esempio si vedono SOLO quando Supabase non è configurato. Con il server configurato, se
+ * non arriva niente l'app lo dice: mostrare prezzi inventati a un utente vero sarebbe peggio.
  */
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, type ReactNode, use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 
 import { DATI_DEMO, DISCLAIMER_DEMO } from '@/data/mock';
-import type {
-  Catena,
-  DatiCatalogo,
-  Disclaimer,
-  Gruppo,
-  MotivoSegnalazione,
-  Negozio,
-  Offerta,
-  OrigineOfferta,
-  Prodotto,
-  UnitaConfronto,
-} from '@/data/types';
+import type { DatiCatalogo, MotivoSegnalazione, ZonaScaricata } from '@/data/types';
+import { useStatoSalvato } from '@/hooks/use-stato-salvato';
+import { stessoGiorno } from '@/lib/formato';
+import { leggiCache, mappaPacchetto } from '@/lib/pacchetto';
 import {
+  type Area,
   datiPerArea,
+  PUNTO_PREDEFINITO,
   tragittoTroppoLungo,
   TRAGITTO_MAX_KM,
-  type ZonaScaricata,
   zonaCopre,
   zonaDaScaricare,
   zonaRichiesta,
@@ -33,8 +29,15 @@ import { usePosizione } from '@/state/posizione';
 
 const CHIAVE_CACHE = 'supermarkettiamo:catalogo_cache:v1';
 const CHIAVE_DISCLAIMER = 'supermarkettiamo:disclaimer_versione:v1';
+const CHIAVE_DISCLAIMER_INVIATO = 'supermarkettiamo:disclaimer_inviato:v1';
 
-export type ModalitaCatalogo = 'live' | 'cache' | 'demo';
+/**
+ * - `live`: dati appena verificati con il server;
+ * - `cache`: ultima copia salvata sul telefono;
+ * - `vuoto`: server configurato ma ancora nessun dato (primo caricamento o rete assente);
+ * - `demo`: Supabase non configurato, dati di esempio.
+ */
+export type ModalitaCatalogo = 'live' | 'cache' | 'vuoto' | 'demo';
 
 export type RichiestaSegnalazione = {
   offertaId: string;
@@ -44,7 +47,6 @@ export type RichiestaSegnalazione = {
 };
 
 export type EsitoSegnalazione = {
-  id?: number;
   messaggio: string;
   demo?: boolean;
 };
@@ -54,230 +56,140 @@ type StatoCatalogo = {
   dati: DatiCatalogo;
   modalita: ModalitaCatalogo;
   caricamento: boolean;
+  /** Messaggio già pronto da mostrare all'utente, o null. */
   errore: string | null;
   disclaimerAccettato: boolean;
   disclaimerPronto: boolean;
-  accettaDisclaimer: () => Promise<void>;
-  aggiorna: () => Promise<void>;
+  accettaDisclaimer: () => void;
+  aggiorna: () => void;
   segnalaErrore: (richiesta: RichiestaSegnalazione) => Promise<EsitoSegnalazione>;
+};
+
+const CATALOGO_VUOTO: DatiCatalogo = {
+  versione: 0,
+  generatoIl: new Date(0).toISOString(),
+  posizione: PUNTO_PREDEFINITO,
+  disclaimer: DISCLAIMER_DEMO,
+  catene: [],
+  negozi: [],
+  gruppi: [],
+  prodotti: [],
+  offerte: [],
 };
 
 const CatalogoContext = createContext<StatoCatalogo | null>(null);
 
+const leggiVersione = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+
 export function CatalogoProvider({ children }: { children: ReactNode }) {
   const { area, pronta: posizionePronta } = usePosizione();
-  const richiesta = useMemo(() => zonaRichiesta(area), [area]);
+  const [scaricati, setScaricati, cacheLetta] = useStatoSalvato<DatiCatalogo | null>(CHIAVE_CACHE, null, leggiCache);
+  const [verificati, setVerificati] = useState<DatiCatalogo | null>(null);
+  /** Aumenta a ogni "Aggiorna": insieme all'area dice quale download serve adesso. */
+  const [giro, setGiro] = useState(0);
+  const [concluso, setConcluso] = useState<{ area: Area; giro: number; fallito: boolean } | null>(null);
+
   const troppoLungo = tragittoTroppoLungo(area);
-  const troppoLungoRef = useRef(troppoLungo);
-  const richiestaRef = useRef(richiesta);
-  const ultimoTentativo = useRef<string | null>(null);
+  const attuale = concluso?.area === area && concluso.giro === giro ? concluso : null;
+  const caricamento = isSupabaseConfigured && !troppoLungo && attuale === null;
+  const errore =
+    !isSupabaseConfigured || (!troppoLungo && !attuale?.fallito)
+      ? null
+      : troppoLungo
+        ? `Il tragitto è più lungo di ${TRAGITTO_MAX_KM} km: scegli una partenza o un arrivo più vicini.`
+        : scaricati
+          ? 'Non riusciamo ad aggiornare le offerte. Controlla la connessione: intanto vedi le ultime salvate.'
+          : 'Non riusciamo a caricare le offerte. Controlla la connessione e riprova.';
+
+  const scaricatiRef = useRef(scaricati);
   useEffect(() => {
-    richiestaRef.current = richiesta;
-    troppoLungoRef.current = troppoLungo;
-  }, [richiesta, troppoLungo]);
+    scaricatiRef.current = scaricati;
+  }, [scaricati]);
 
-  const [grezzi, setDati] = useState<DatiCatalogo>(DATI_DEMO);
-  const dati = useMemo(() => datiPerArea(grezzi, area), [grezzi, area]);
-  const [modalita, setModalita] = useState<ModalitaCatalogo>('demo');
-  const [caricamento, setCaricamento] = useState<boolean>(isSupabaseConfigured);
-  const [errore, setErrore] = useState<string | null>(null);
-  const [versioneDisclaimerAccettata, setVersioneDisclaimerAccettata] = useState<number | null>(null);
-  const [disclaimerPronto, setDisclaimerPronto] = useState(false);
-
-  const sincronizzaDaSupabase = useCallback(async (cacheEsistente: DatiCatalogo | null) => {
-    if (!isSupabaseConfigured || !supabase) {
-      setDati(DATI_DEMO);
-      setModalita('demo');
-      setErrore(null);
-      setCaricamento(false);
-      return;
-    }
-
-    const zona = richiestaRef.current;
-    if (troppoLungoRef.current) {
-      setErrore(`Il tragitto è più lungo di ${TRAGITTO_MAX_KM} km: scegli una partenza o un arrivo più vicini.`);
-      setCaricamento(false);
-      return;
-    }
-    setCaricamento(true);
-    setErrore(null);
-
-    try {
-      const { data: versioneRemota, error: erroreVersione } = await supabase.rpc('versione_dati');
-      if (erroreVersione) throw erroreVersione;
-
-      const versioneNum = Number(versioneRemota ?? 0);
-      if (
-        cacheEsistente &&
-        cacheEsistente.versione === versioneNum &&
-        stessoGiornoIso(cacheEsistente.generatoIl) &&
-        copre(cacheEsistente, zona)
-      ) {
-        setDati(cacheEsistente);
-        setModalita('live');
-        return;
-      }
-
-      // Al server mandiamo l'area scelta, con coordinate arrotondate a ~100 m (non la posizione esatta).
-      const scaricata = zonaDaScaricare(zona);
-      const { data: pacchetto, error: errorePacchetto } =
-        scaricata.tipo === 'vicino'
-          ? await supabase.rpc('pacchetto_zona', {
-              lat: scaricata.lat,
-              lng: scaricata.lng,
-              raggio_km: scaricata.raggioKm,
-            })
-          : await supabase.rpc('pacchetto_tragitto', {
-              lat_partenza: scaricata.partenza.lat,
-              lng_partenza: scaricata.partenza.lng,
-              lat_arrivo: scaricata.arrivo.lat,
-              lng_arrivo: scaricata.arrivo.lng,
-              deviazione_km: scaricata.deviazioneKm,
-            });
-      if (errorePacchetto) throw errorePacchetto;
-
-      const mappato = mappaPacchettoZona(pacchetto as PacchettoZonaRaw, scaricata);
-      setDati(mappato);
-      setModalita('live');
-      await salvaCache(mappato);
-    } catch (err) {
-      const messaggio = estraiMessaggioErrore(err);
-      setErrore(messaggio);
-      if (cacheEsistente) {
-        setDati(cacheEsistente);
-        setModalita('cache');
-      } else {
-        setDati(DATI_DEMO);
-        setModalita('demo');
-      }
-    } finally {
-      setCaricamento(false);
-    }
-  }, []);
-
+  // All'avvio, a ogni cambio di area e a ogni "Aggiorna". Se nel frattempo l'utente cambia area, la
+  // risposta vecchia si ignora.
+  const pronto = posizionePronta && cacheLetta;
   useEffect(() => {
-    if (!posizionePronta) return;
+    if (!pronto || !isSupabaseConfigured || troppoLungo) return;
     let attivo = true;
-    (async () => {
-      const [cache, versioneSalvata] = await Promise.all([leggiCache(), leggiVersioneDisclaimer()]);
-      if (!attivo) return;
-
-      if (versioneSalvata !== null) {
-        setVersioneDisclaimerAccettata(versioneSalvata);
-      }
-      setDisclaimerPronto(true);
-
-      if (cache) {
-        setDati(cache);
-        setModalita(isSupabaseConfigured ? 'cache' : 'demo');
-      }
-
-      if (isSupabaseConfigured) {
-        await sincronizzaDaSupabase(cache);
-      } else {
-        setDati(DATI_DEMO);
-        setModalita('demo');
-        setCaricamento(false);
-      }
-    })();
+    datiAggiornati(scaricatiRef.current, zonaRichiesta(area)).then(
+      (nuovi) => {
+        if (!attivo) return;
+        setScaricati(nuovi);
+        setVerificati(nuovi);
+        setConcluso({ area, giro, fallito: false });
+      },
+      () => {
+        if (attivo) setConcluso({ area, giro, fallito: true });
+      },
+    );
     return () => {
       attivo = false;
     };
-    // Solo al primo avvio (dopo aver letto la posizione salvata): i cambi di area li segue l'effetto sotto.
-  }, [posizionePronta, sincronizzaDaSupabase]);
+  }, [pronto, area, giro, troppoLungo, setScaricati]);
 
-  // L'utente ha cambiato area: se esce dalla zona già scaricata, scarichiamo la nuova.
+  const aggiorna = useCallback(() => setGiro((g) => g + 1), []);
+
+  // L'app resta aperta in secondo piano per giorni: al ritorno le offerte vanno riviste.
   useEffect(() => {
-    if (!posizionePronta || !isSupabaseConfigured || modalita === 'demo' || caricamento) return;
-    if (copre(grezzi, richiesta)) return;
-    // Un solo tentativo per area: se fallisce (offline) non riproviamo in loop, resta "Aggiorna".
-    const chiave = JSON.stringify(richiesta);
-    if (ultimoTentativo.current === chiave) return;
-    ultimoTentativo.current = chiave;
-    void sincronizzaDaSupabase(grezzi);
-  }, [richiesta, posizionePronta, grezzi, modalita, caricamento, sincronizzaDaSupabase]);
+    const sub = AppState.addEventListener('change', (stato) => {
+      const generati = scaricatiRef.current?.generatoIl;
+      if (stato === 'active' && (!generati || !stessoGiorno(new Date(generati), new Date()))) aggiorna();
+    });
+    return () => sub.remove();
+  }, [aggiorna]);
 
-  const aggiorna = useCallback(async () => {
-    const cache = modalita === 'demo' ? null : grezzi;
-    await sincronizzaDaSupabase(cache);
-  }, [grezzi, modalita, sincronizzaDaSupabase]);
+  const modalita: ModalitaCatalogo = !isSupabaseConfigured
+    ? 'demo'
+    : !scaricati
+      ? 'vuoto'
+      : scaricati === verificati && !errore
+        ? 'live'
+        : 'cache';
+  const grezzi = modalita === 'demo' ? DATI_DEMO : (scaricati ?? CATALOGO_VUOTO);
+  const dati = useMemo(() => datiPerArea(grezzi, area), [grezzi, area]);
 
-  const accettaDisclaimer = useCallback(async () => {
-    const versione = dati.disclaimer.versione;
-    setVersioneDisclaimerAccettata(versione);
-    await AsyncStorage.setItem(CHIAVE_DISCLAIMER, String(versione)).catch(() => {});
+  /* ---------- Disclaimer ---------- */
 
-    if (!isSupabaseConfigured || !supabase) return;
-    try {
-      const userId = await assicuraSessioneAnonima();
-      const { error } = await supabase.from('accettazioni_disclaimer').insert({
-        utente_id: userId,
-        versione,
-      });
-      // 23505 = già accettata da questo utente per questa versione.
-      if (error && error.code !== '23505') {
-        throw error;
-      }
-    } catch {
-      // L'accettazione locale resta valida anche se l'utente è momentaneamente offline.
-    }
-  }, [dati.disclaimer.versione]);
+  const [accettata, setAccettata, accettataLetta] = useStatoSalvato<number | null>(CHIAVE_DISCLAIMER, null, leggiVersione);
+  const [inviata, setInviata, inviataLetta] = useStatoSalvato<number | null>(
+    CHIAVE_DISCLAIMER_INVIATO,
+    null,
+    leggiVersione,
+  );
+  const versioneDisclaimer = dati.disclaimer.versione;
 
-  const segnalaErrore = useCallback(
-    async ({ offertaId, motivo, nota, prezzoVisto }: RichiestaSegnalazione): Promise<EsitoSegnalazione> => {
-      const idNumerico = Number(offertaId);
-      if (!isSupabaseConfigured || !supabase || modalita === 'demo' || Number.isNaN(idNumerico)) {
-        return {
-          demo: true,
-          messaggio: 'Segnalazione registrata in modalità demo. Con Supabase attivo verrà inviata al team di verifica.',
-        };
-      }
+  // L'accettazione vale subito sul telefono; al server si manda appena c'è rete (anche al prossimo avvio).
+  const daInviare = accettataLetta && inviataLetta && accettata !== null && accettata !== inviata ? accettata : null;
+  useEffect(() => {
+    if (daInviare === null || !isSupabaseConfigured) return;
+    registraAccettazione(daInviare).then(
+      () => setInviata(daInviare),
+      () => {},
+    );
+  }, [daInviare, setInviata, verificati]);
 
-      await assicuraSessioneAnonima();
-      const { data, error } = await supabase.rpc('segnala_errore', {
-        p_offerta_id: idNumerico,
-        p_motivo: motivo,
-        p_nota: nota?.trim() ? nota.trim() : null,
-        p_prezzo_visto: prezzoVisto ?? null,
-      });
+  const accettaDisclaimer = useCallback(() => setAccettata(versioneDisclaimer), [setAccettata, versioneDisclaimer]);
 
-      if (error) {
-        if (error.code === '23505') {
-          throw new Error('Hai già una segnalazione aperta per questa offerta.');
-        }
-        throw new Error(error.message || 'Impossibile inviare la segnalazione.');
-      }
-
-      const risposta = (data ?? {}) as { id?: number; messaggio?: string };
-      return {
-        id: risposta.id,
-        messaggio:
-          risposta.messaggio ??
-          'Grazie! Verificheremo la segnalazione confrontandola con il volantino ufficiale.',
-      };
-    },
-    [modalita],
+  const valore = useMemo<StatoCatalogo>(
+    () => ({
+      dati,
+      modalita,
+      caricamento,
+      errore,
+      disclaimerAccettato: accettata === versioneDisclaimer,
+      disclaimerPronto: accettataLetta && cacheLetta,
+      accettaDisclaimer,
+      aggiorna,
+      segnalaErrore: inviaSegnalazione,
+    }),
+    [
+      dati, modalita, caricamento, errore, accettata, versioneDisclaimer, accettataLetta, cacheLetta,
+      accettaDisclaimer, aggiorna,
+    ],
   );
 
-  const disclaimerAccettato =
-    disclaimerPronto && versioneDisclaimerAccettata === dati.disclaimer.versione;
-
-  return (
-    <CatalogoContext
-      value={{
-        dati,
-        modalita,
-        caricamento,
-        errore,
-        disclaimerAccettato,
-        disclaimerPronto,
-        accettaDisclaimer,
-        aggiorna,
-        segnalaErrore,
-      }}>
-      {children}
-    </CatalogoContext>
-  );
+  return <CatalogoContext value={valore}>{children}</CatalogoContext>;
 }
 
 export function useCatalogo(): StatoCatalogo {
@@ -286,227 +198,75 @@ export function useCatalogo(): StatoCatalogo {
   return stato;
 }
 
-/* ---------- Tipi raw della RPC pacchetto_zona e mapping snake_case -> camelCase ---------- */
+/* ---------- Chiamate a Supabase ---------- */
 
-type PacchettoZonaRaw = {
-  versione?: number | string | null;
-  generato_il?: string | null;
-  disclaimer?: { versione?: number; testo?: string } | null;
-  catene?: { id: string; nome: string }[] | null;
-  negozi?: {
-    id: number | string;
-    catena_id: string;
-    nome?: string | null;
-    indirizzo?: string | null;
-    comune?: string | null;
-    zona_volantino_id?: number | null;
-    lat: number | string;
-    lng: number | string;
-    distanza_km?: number | string | null;
-    deviazione_km?: number | string | null;
-  }[] | null;
-  gruppi?: {
-    id: number | string;
-    nome: string;
-    unita: UnitaConfronto;
-  }[] | null;
-  prodotti?: {
-    id: number | string;
-    gruppo_id: number | string;
-    marca?: string | null;
-    nome: string;
-    quantita: number | string;
-    formato: string;
-  }[] | null;
-  offerte?: {
-    id: number | string;
-    prodotto_id: number | string;
-    catena_id: string;
-    zona_volantino_id?: number | null;
-    negozio_id?: number | string | null;
-    origine?: OrigineOfferta | null;
-    descrizione?: string | null;
-    prezzo: number | string;
-    prezzo_prima?: number | string | null;
-    solo_con_carta?: boolean | null;
-    condizioni?: string | null;
-    valida_dal: string;
-    valida_al: string;
-    url_fonte: string;
-    pagina_volantino?: number | null;
-  }[] | null;
-};
-
-/** I dati senza zona (demo) contengono già tutta l'area pilota. */
-function copre(dati: DatiCatalogo, zona: ZonaScaricata): boolean {
-  return !dati.zona || zonaCopre(dati.zona, zona);
+/** I dati per la zona richiesta: quelli che abbiamo, se il server conferma che sono ancora gli ultimi. */
+async function datiAggiornati(attuali: DatiCatalogo | null, zona: ZonaScaricata): Promise<DatiCatalogo> {
+  const { data: versione, error } = await supabase!.rpc('versione_dati');
+  if (error) throw error;
+  const ancoraBuoni =
+    attuali?.zona !== undefined &&
+    attuali.versione === Number(versione ?? 0) &&
+    stessoGiorno(new Date(attuali.generatoIl), new Date()) &&
+    zonaCopre(attuali.zona, zona);
+  return ancoraBuoni ? attuali : scaricaPacchetto(zona);
 }
 
-function mappaPacchettoZona(raw: PacchettoZonaRaw, zona: ZonaScaricata): DatiCatalogo {
-  const catene: Catena[] = (raw.catene ?? []).map((c) => ({
-    id: String(c.id),
-    nome: c.nome,
-  }));
-  const mappaCatene = new Map(catene.map((c) => [c.id, c.nome]));
+/** Al server va l'area scelta con coordinate arrotondate a ~100 m, non la posizione esatta. */
+async function scaricaPacchetto(richiesta: ZonaScaricata): Promise<DatiCatalogo> {
+  const zona = zonaDaScaricare(richiesta);
+  const { data, error } =
+    zona.tipo === 'vicino'
+      ? await supabase!.rpc('pacchetto_zona', { lat: zona.lat, lng: zona.lng, raggio_km: zona.raggioKm })
+      : await supabase!.rpc('pacchetto_tragitto', {
+          lat_partenza: zona.partenza.lat,
+          lng_partenza: zona.partenza.lng,
+          lat_arrivo: zona.arrivo.lat,
+          lng_arrivo: zona.arrivo.lng,
+          deviazione_km: zona.deviazioneKm,
+        });
+  if (error) throw error;
+  return mappaPacchetto(data, zona);
+}
 
-  const negozi: Negozio[] = (raw.negozi ?? []).map((n) => ({
-    id: String(n.id),
-    catenaId: String(n.catena_id),
-    nome: n.nome ?? undefined,
-    indirizzo: n.indirizzo ?? undefined,
-    zona: n.comune?.trim() || n.nome?.trim() || '',
-    zonaVolantinoId: n.zona_volantino_id ?? null,
-    lat: Number(n.lat),
-    lng: Number(n.lng),
-    // Distanza e deviazione le ricalcola `datiPerArea` dalla posizione esatta, che resta sul telefono.
-    distanzaKm: n.distanza_km != null ? Number(n.distanza_km) : undefined,
-  }));
-  const mappaNegozi = new Map(negozi.map((n) => [n.id, n]));
+async function registraAccettazione(versione: number): Promise<void> {
+  const utente = await assicuraSessioneAnonima();
+  const { error } = await supabase!.from('accettazioni_disclaimer').insert({ utente_id: utente, versione });
+  // 23505 = già accettata da questo utente per questa versione.
+  if (error && error.code !== '23505') throw error;
+}
 
-  const gruppi: Gruppo[] = (raw.gruppi ?? []).map((g) => ({
-    id: String(g.id),
-    nome: g.nome,
-    unita: g.unita,
-  }));
-
-  const prodotti: Prodotto[] = (raw.prodotti ?? []).map((p) => ({
-    id: String(p.id),
-    gruppoId: String(p.gruppo_id),
-    marca: p.marca ?? '',
-    nome: p.nome,
-    quantita: Number(p.quantita),
-    formato: p.formato,
-  }));
-
-  // Niente offerte solo con carta fedeltà: scartate appena arrivano (anche il server le esclude).
-  const offerte: Offerta[] = (raw.offerte ?? []).filter((o) => !o.solo_con_carta).map((o) => {
-    const catenaId = String(o.catena_id);
-    const nomeCatena = mappaCatene.get(catenaId) ?? catenaId;
-    const negozioId = o.negozio_id != null ? String(o.negozio_id) : null;
-    const negozio = negozioId ? mappaNegozi.get(negozioId) : undefined;
-    const origine: OrigineOfferta = o.origine ?? 'volantino';
-
-    const fonte =
-      origine === 'partner_api'
-        ? `Prezzo diretto · ${negozio?.nome ?? nomeCatena}`
-        : o.pagina_volantino
-          ? `Volantino ${nomeCatena} (pag. ${o.pagina_volantino})`
-          : `Volantino ${nomeCatena}`;
-
+async function inviaSegnalazione({
+  offertaId,
+  motivo,
+  nota,
+  prezzoVisto,
+}: RichiestaSegnalazione): Promise<EsitoSegnalazione> {
+  if (!supabase) {
     return {
-      id: String(o.id),
-      prodottoId: String(o.prodotto_id),
-      catenaId,
-      zonaVolantinoId: o.zona_volantino_id ?? null,
-      negozioId,
-      origine,
-      prezzo: Number(o.prezzo),
-      prezzoPrima: o.prezzo_prima != null ? Number(o.prezzo_prima) : undefined,
-      soloConCarta: false,
-      condizioni: o.condizioni ?? null,
-      validaDal: parseDataLocale(o.valida_dal),
-      validaAl: parseDataLocale(o.valida_al),
-      fonte,
-      urlFonte: o.url_fonte,
-      paginaVolantino: o.pagina_volantino ?? null,
+      demo: true,
+      messaggio: 'Segnalazione registrata in modalità demo. Con Supabase attivo verrà inviata al team di verifica.',
     };
+  }
+  await assicuraSessioneAnonima();
+  const { data, error } = await supabase.rpc('segnala_errore', {
+    p_offerta_id: Number(offertaId),
+    p_motivo: motivo,
+    p_nota: nota?.trim() || null,
+    p_prezzo_visto: prezzoVisto ?? null,
   });
-
-  const disclaimer: Disclaimer =
-    raw.disclaimer?.testo && raw.disclaimer.versione != null
-      ? { versione: Number(raw.disclaimer.versione), testo: raw.disclaimer.testo }
-      : DISCLAIMER_DEMO;
-
+  if (error) {
+    throw new Error(
+      error.code === '23505'
+        ? 'Hai già una segnalazione aperta per questa offerta.'
+        : error.code === 'P0001'
+          ? error.message
+          : 'Impossibile inviare la segnalazione. Riprova tra poco.',
+    );
+  }
   return {
-    versione: Number(raw.versione ?? 0),
-    generatoIl: raw.generato_il ?? new Date().toISOString(),
-    // Sostituita da `datiPerArea` con il punto scelto dall'utente.
-    posizione: {
-      nome: 'Zona scaricata',
-      ...(zona.tipo === 'vicino' ? { lat: zona.lat, lng: zona.lng } : zona.partenza),
-    },
-    zona,
-    disclaimer,
-    catene,
-    negozi,
-    gruppi,
-    prodotti,
-    offerte,
+    messaggio:
+      (data as { messaggio?: string } | null)?.messaggio ??
+      'Grazie! Verificheremo la segnalazione confrontandola con il volantino ufficiale.',
   };
-}
-
-function parseDataLocale(valore: string): Date {
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(valore);
-  if (match) {
-    return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-  }
-  return new Date(valore);
-}
-
-function stessoGiornoIso(iso: string): boolean {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return false;
-  const oggi = new Date();
-  return (
-    d.getFullYear() === oggi.getFullYear() &&
-    d.getMonth() === oggi.getMonth() &&
-    d.getDate() === oggi.getDate()
-  );
-}
-
-function estraiMessaggioErrore(err: unknown): string {
-  if (err instanceof Error) return err.message;
-  if (typeof err === 'object' && err !== null && 'message' in err) {
-    return String((err as { message: unknown }).message);
-  }
-  return 'Errore durante il caricamento dei dati da Supabase.';
-}
-
-type CacheSerializzata = Omit<DatiCatalogo, 'offerte'> & {
-  offerte: (Omit<Offerta, 'validaDal' | 'validaAl'> & { validaDal: string; validaAl: string })[];
-};
-
-async function salvaCache(dati: DatiCatalogo): Promise<void> {
-  const serializzata: CacheSerializzata = {
-    ...dati,
-    offerte: dati.offerte.map((o) => ({
-      ...o,
-      validaDal: o.validaDal.toISOString(),
-      validaAl: o.validaAl.toISOString(),
-    })),
-  };
-  await AsyncStorage.setItem(CHIAVE_CACHE, JSON.stringify(serializzata)).catch(() => {});
-}
-
-async function leggiCache(): Promise<DatiCatalogo | null> {
-  try {
-    const raw = await AsyncStorage.getItem(CHIAVE_CACHE);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as CacheSerializzata & { cerchio?: { lat: number; lng: number; raggioKm: number } };
-    if (!parsed || !Array.isArray(parsed.offerte)) return null;
-    // Cache delle versioni precedenti: il cerchio scaricato diventa una zona "vicino".
-    const { cerchio, ...resto } = parsed;
-    return {
-      ...resto,
-      zona: resto.zona ?? (cerchio ? { tipo: 'vicino', ...cerchio } : undefined),
-      offerte: parsed.offerte.map((o) => ({
-        ...o,
-        validaDal: new Date(o.validaDal),
-        validaAl: new Date(o.validaAl),
-      })),
-    };
-  } catch {
-    return null;
-  }
-}
-
-async function leggiVersioneDisclaimer(): Promise<number | null> {
-  try {
-    const raw = await AsyncStorage.getItem(CHIAVE_DISCLAIMER);
-    if (raw === null) return null;
-    const n = Number(raw);
-    return Number.isFinite(n) ? n : null;
-  } catch {
-    return null;
-  }
 }

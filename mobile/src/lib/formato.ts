@@ -41,3 +41,7 @@ export function validita(dal: Date, al: Date, oggi = new Date()): string {
 export function inizioGiorno(d: Date): Date {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate());
 }
+
+export function stessoGiorno(a: Date, b: Date): boolean {
+  return inizioGiorno(a).getTime() === inizioGiorno(b).getTime();
+}

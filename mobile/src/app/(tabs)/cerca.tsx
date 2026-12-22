@@ -6,7 +6,7 @@ import { Badge, Card, Icona, Riga, Schermata, Testo } from '@/components/ui';
 import { Fonts, Radius, Spacing } from '@/constants/theme';
 import type { Prodotto } from '@/data/types';
 import { useTheme } from '@/hooks/use-theme';
-import { catena, cerca, gruppo, offerteDelProdotto, prezzoPerUnita } from '@/lib/catalogo';
+import { catena, cerca, gruppo, nomeProdotto, offerteDelProdotto, prezzoPerUnita } from '@/lib/catalogo';
 import { IconaCategoria, stileCategoria } from '@/lib/categorie-ui';
 import { euro, prezzoUnitario } from '@/lib/formato';
 import { useCatalogo } from '@/state/catalogo';
@@ -98,8 +98,7 @@ function RisultatoRicerca({ prodotto: p }: { prodotto: Prodotto }) {
         <IconaCategoria categoria={g?.id ?? p.gruppoId} size={40} />
         <View style={{ flex: 1, gap: 2 }}>
           <Testo variante="corpoForte">
-            {p.marca ? `${p.marca} ` : ''}
-            {p.nome}
+            {nomeProdotto(p)}
           </Testo>
           <Testo variante="piccolo" colore="textSecondary">
             {p.formato} · {g?.nome ?? 'Catalogo'}

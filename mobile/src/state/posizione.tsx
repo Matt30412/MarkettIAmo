@@ -5,21 +5,23 @@
  * Tutto resta sul telefono (AsyncStorage). Al server mandiamo solo l'area da scaricare (cerchio o
  * tragitto) con le coordinate arrotondate a ~100 m, che il server non salva.
  */
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
-import { createContext, type ReactNode, use, useCallback, useEffect, useMemo, useState } from 'react';
+import { createContext, type ReactNode, use, useCallback, useEffect, useMemo } from 'react';
 import { AppState, Platform } from 'react-native';
 
+import { useStatoSalvato } from '@/hooks/use-stato-salvato';
 import { distanzaKm } from '@/lib/catalogo';
 import {
   type Area,
   COMUNI,
   comunePiuVicino,
   DEVIAZIONE_PREDEFINITA_KM,
+  ePunto,
   PUNTO_PREDEFINITO,
   type Punto,
   RAGGIO_PREDEFINITO_KM,
 } from '@/lib/posizione';
+import { normalizza } from '@/lib/testo';
 
 const CHIAVE = 'supermarkettiamo:posizione:v1';
 
@@ -74,70 +76,47 @@ type StatoPosizione = Preferenze & {
 const PosizioneContext = createContext<StatoPosizione | null>(null);
 
 export function PosizioneProvider({ children }: { children: ReactNode }) {
-  const [pref, setPref] = useState<Preferenze>(PREDEFINITE);
-  const [pronta, setPronta] = useState(false);
-  const [salvate, setSalvate] = useState(false);
+  // null = l'utente non ha ancora scelto niente: valgono le preferenze predefinite.
+  const [scelte, setScelte, pronta] = useStatoSalvato<Preferenze | null>(CHIAVE, null, leggiPreferenze);
+  const pref = scelte ?? PREDEFINITE;
 
-  useEffect(() => {
-    let attivo = true;
-    (async () => {
-      const lette = await leggiPreferenze();
-      if (!attivo) return;
-      if (lette) {
-        setPref({ ...PREDEFINITE, ...lette });
-        setSalvate(true);
-      }
-      setPronta(true);
-      // Chi ha scelto "vicino a me" ritrova la posizione aggiornata, senza ripetere la domanda.
-      if (lette?.modalita === 'vicino' && lette.centro?.fonte === 'gps') {
-        const esito = await leggiGps({ chiediPermesso: false });
-        if (attivo && esito.ok) setPref((p) => ({ ...p, centro: esito.punto }));
-      }
-    })();
-    return () => {
-      attivo = false;
-    };
-  }, []);
+  const imposta = useCallback(
+    (modifica: Partial<Preferenze>) => setScelte((p) => ({ ...(p ?? PREDEFINITE), ...modifica })),
+    [setScelte],
+  );
+  const salvaLuogo = useCallback(
+    (luogo: Luogo, punto: Punto) =>
+      setScelte((p) => {
+        const attuali = p ?? PREDEFINITE;
+        return { ...attuali, luoghi: { ...attuali.luoghi, [luogo]: punto } };
+      }),
+    [setScelte],
+  );
 
-  // Chi usa "vicino a me" col GPS: quando riapre l'app, aggiorniamo la posizione se si è spostato
-  // di almeno 300 m (meno di così non cambia nulla e si evitano download inutili).
+  // Chi ha scelto "vicino a me" col GPS ritrova la posizione aggiornata all'avvio e quando riapre
+  // l'app, senza ripetere la domanda. Sotto i 300 m non cambia nulla e si evitano download inutili.
   const usaGps = pronta && pref.modalita === 'vicino' && pref.centro.fonte === 'gps';
   useEffect(() => {
     if (!usaGps) return;
-    const sub = AppState.addEventListener('change', async (stato) => {
-      if (stato !== 'active') return;
+    let attivo = true;
+    const aggiornaCentro = async () => {
       const esito = await leggiGps({ chiediPermesso: false });
-      if (!esito.ok) return;
-      setPref((p) => {
-        if (p.modalita !== 'vicino' || p.centro.fonte !== 'gps') return p;
-        if (distanzaKm(p.centro, esito.punto) < 0.3) return p;
-        const nuove = { ...p, centro: esito.punto };
-        AsyncStorage.setItem(CHIAVE, JSON.stringify(nuove)).catch(() => {});
-        return nuove;
+      if (!attivo || !esito.ok) return;
+      setScelte((p) => {
+        // Mentre il GPS rispondeva l'utente può aver scelto altro: la sua scelta vince.
+        if (!p || p.modalita !== 'vicino' || p.centro.fonte !== 'gps') return p;
+        return distanzaKm(p.centro, esito.punto) < 0.3 ? p : { ...p, centro: esito.punto };
       });
+    };
+    void aggiornaCentro();
+    const sub = AppState.addEventListener('change', (stato) => {
+      if (stato === 'active') void aggiornaCentro();
     });
-    return () => sub.remove();
-  }, [usaGps]);
-
-  const imposta = useCallback((modifica: Partial<Preferenze>) => {
-    setSalvate(true);
-    setPref((p) => {
-      const nuove = { ...p, ...modifica };
-      AsyncStorage.setItem(CHIAVE, JSON.stringify(nuove)).catch(() => {});
-      return nuove;
-    });
-  }, []);
-
-  const salvaLuogo = useCallback(
-    (luogo: Luogo, punto: Punto) => {
-      setPref((p) => {
-        const nuove = { ...p, luoghi: { ...p.luoghi, [luogo]: punto } };
-        AsyncStorage.setItem(CHIAVE, JSON.stringify(nuove)).catch(() => {});
-        return nuove;
-      });
-    },
-    [],
-  );
+    return () => {
+      attivo = false;
+      sub.remove();
+    };
+  }, [usaGps, setScelte]);
 
   const area = useMemo<Area>(
     () =>
@@ -152,13 +131,13 @@ export function PosizioneProvider({ children }: { children: ReactNode }) {
       ...pref,
       area,
       pronta,
-      daScegliere: pronta && !salvate,
+      daScegliere: pronta && scelte === null,
       imposta,
       salvaLuogo,
       leggiGps: () => leggiGps({ chiediPermesso: true }),
       cercaIndirizzo,
     }),
-    [pref, area, pronta, salvate, imposta, salvaLuogo],
+    [pref, area, pronta, scelte, imposta, salvaLuogo],
   );
 
   return <PosizioneContext value={valore}>{children}</PosizioneContext>;
@@ -239,25 +218,30 @@ function comuniCheCorrispondono(q: string): Punto[] {
   return COMUNI.filter((c) => normalizza(c.nome).includes(n));
 }
 
-function normalizza(s: string): string {
-  return s
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .trim();
-}
-
 function capitalizza(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-async function leggiPreferenze(): Promise<Partial<Preferenze> | null> {
-  try {
-    const raw = await AsyncStorage.getItem(CHIAVE);
-    if (!raw) return null;
-    const p = JSON.parse(raw) as Partial<Preferenze>;
-    return p && typeof p === 'object' ? p : null;
-  } catch {
-    return null;
-  }
+/** Preferenze salvate: ogni campo non valido torna al valore predefinito, gli altri restano. */
+function leggiPreferenze(x: unknown): Preferenze | null {
+  if (typeof x !== 'object' || x === null) return null;
+  const p = x as Record<string, unknown>;
+  const luoghi = (typeof p.luoghi === 'object' && p.luoghi !== null ? p.luoghi : {}) as Record<string, unknown>;
+  const punto = (v: unknown, predefinito: Punto) => (ePunto(v) ? v : predefinito);
+  const positivo = (v: unknown, predefinito: number) =>
+    typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : predefinito;
+  return {
+    modalita: p.modalita === 'tragitto' ? 'tragitto' : 'vicino',
+    centro: punto(p.centro, PREDEFINITE.centro),
+    raggioKm: positivo(p.raggioKm, PREDEFINITE.raggioKm),
+    partenza: punto(p.partenza, PREDEFINITE.partenza),
+    arrivo: punto(p.arrivo, PREDEFINITE.arrivo),
+    deviazioneMaxKm: positivo(p.deviazioneMaxKm, PREDEFINITE.deviazioneMaxKm),
+    luoghi: {
+      ...(ePunto(luoghi.casa) ? { casa: luoghi.casa } : {}),
+      ...(ePunto(luoghi.lavoro) ? { lavoro: luoghi.lavoro } : {}),
+    },
+    fermateMax: p.fermateMax === 1 ? 1 : 2,
+    costoKm: positivo(p.costoKm, PREDEFINITE.costoKm),
+  };
 }

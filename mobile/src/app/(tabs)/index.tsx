@@ -4,7 +4,7 @@ import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'r
 
 import { ContatoreRisparmio } from '@/components/contatore-risparmio';
 import { CardOffertaOrizzontale, RigaOfferta } from '@/components/riga-offerta';
-import { AvvisoDati, Badge, Chip, Icona, Riga, Schermata, Testo } from '@/components/ui';
+import { AvvisoDati, Badge, Bottone, Chip, Icona, Riga, Schermata, Testo } from '@/components/ui';
 import { Fonts, Radius, Spacing } from '@/constants/theme';
 import type { Offerta } from '@/data/types';
 import { useTheme } from '@/hooks/use-theme';
@@ -56,7 +56,7 @@ export default function OfferteScreen() {
   return (
     <Schermata
       conTab
-      refreshControl={<RefreshControl refreshing={caricamento} onRefresh={() => void aggiorna()} />}>
+      refreshControl={<RefreshControl refreshing={caricamento} onRefresh={aggiorna} />}>
       <View style={stili.intestazione}>
         <Riga style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <View style={{ flex: 1, gap: 2 }}>
@@ -66,7 +66,7 @@ export default function OfferteScreen() {
             <Testo variante="titolo">Le offerte di oggi</Testo>
           </View>
           <Riga style={{ gap: Spacing.two }}>
-            {modalita !== 'live' && (
+            {(modalita === 'cache' || modalita === 'demo') && (
               <Badge testo={modalita === 'cache' ? 'Offline' : 'Demo'} tipo={modalita === 'cache' ? 'carta' : 'neutro'} />
             )}
             <Pressable
@@ -105,9 +105,10 @@ export default function OfferteScreen() {
       </View>
 
       {errore && (
-        <AvvisoDati
-          testo={`Connessione assente (${errore}). Mostriamo i dati ${modalita === 'cache' ? 'salvati in locale' : 'di esempio'}.`}
-        />
+        <View style={{ gap: Spacing.two }}>
+          <AvvisoDati testo={errore} />
+          <Bottone testo="Riprova" tipo="secondario" onPress={aggiorna} />
+        </View>
       )}
 
       {daScegliere && (
@@ -240,11 +241,15 @@ export default function OfferteScreen() {
         ))}
         {altre.length === 0 && (
           <Testo colore="textSecondary">
-            {offerte.length === 0
-              ? sulTragitto
-                ? 'Nessuna offerta lungo questo tragitto. Prova ad accettare una deviazione più lunga.'
-                : 'Nessuna offerta in questo raggio. Prova ad allargarlo dalla posizione in alto.'
-              : "Nessun'altra offerta per questa catena."}
+            {modalita === 'vuoto'
+              ? caricamento
+                ? 'Sto caricando le offerte della tua zona…'
+                : 'Le offerte arrivano appena torna la connessione.'
+              : offerte.length === 0
+                ? sulTragitto
+                  ? 'Nessuna offerta lungo questo tragitto. Prova ad accettare una deviazione più lunga.'
+                  : 'Nessuna offerta in questo raggio. Prova ad allargarlo dalla posizione in alto.'
+                : "Nessun'altra offerta per questa catena."}
           </Testo>
         )}
       </View>

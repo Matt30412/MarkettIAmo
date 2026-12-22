@@ -127,7 +127,11 @@ export type DatiCatalogo = {
   offerte: Offerta[];
 };
 
-/** Elemento della lista dei prodotti abituali. */
-export type VoceLista =
-  | { id: string; tipo: 'prodotto'; prodottoId: string; confezioni: number }
-  | { id: string; tipo: 'gruppo'; gruppoId: string; confezioni: number };
+/** Elemento della lista dei prodotti abituali: un prodotto preciso o un gruppo ("qualsiasi marca"). */
+export type VoceLista = {
+  id: string;
+  confezioni: number;
+  /** Nome e dettaglio dell'ultima volta che era nel catalogo (vedi `lib/voci.ts`). */
+  nome?: string;
+  dettaglio?: string;
+} & ({ tipo: 'prodotto'; prodottoId: string } | { tipo: 'gruppo'; gruppoId: string });

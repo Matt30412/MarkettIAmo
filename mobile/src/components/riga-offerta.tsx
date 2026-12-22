@@ -5,7 +5,7 @@ import { LinkFonte } from '@/components/link-fonte';
 import { Badge, Card, Icona, Riga, Testo } from '@/components/ui';
 import { Radius, Spacing } from '@/constants/theme';
 import type { Offerta } from '@/data/types';
-import { catena, gruppo, negozioPerOfferta, prezzoPerUnita, prodotto } from '@/lib/catalogo';
+import { catena, gruppo, negozioPerOfferta, nomeProdotto, prezzoPerUnita, prodotto } from '@/lib/catalogo';
 import { IconaCategoria } from '@/lib/categorie-ui';
 import { distanza, euro, prezzoUnitario, sconto, validita } from '@/lib/formato';
 import { useCatalogo } from '@/state/catalogo';
@@ -40,8 +40,7 @@ export function RigaOfferta({ offerta }: { offerta: Offerta }) {
             {negozio ? ` ${negozio.zona} · ${distanza(negozio.distanzaKm)}` : ''}
           </Testo>
           <Testo variante="corpoForte" numberOfLines={2}>
-            {p.marca ? `${p.marca} ` : ''}
-            {p.nome}
+            {nomeProdotto(p)}
           </Testo>
           <Testo variante="piccolo" colore="textSecondary" numberOfLines={1}>
             {p.formato} · {prezzoUnitario(prezzoPerUnita(dati, offerta), nomeUnita)}
@@ -94,8 +93,7 @@ export function CardOffertaOrizzontale({ offerta }: { offerta: Offerta }) {
 
       <View style={stili.orizzTesti}>
         <Testo variante="corpoForte" numberOfLines={2}>
-          {p.marca ? `${p.marca} ` : ''}
-          {p.nome}
+          {nomeProdotto(p)}
         </Testo>
         <Testo variante="piccolo" colore="textSecondary" numberOfLines={1}>
           {p.formato} · {prezzoUnitario(prezzoPerUnita(dati, offerta), nomeUnita)}

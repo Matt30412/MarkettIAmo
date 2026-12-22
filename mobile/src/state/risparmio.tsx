@@ -1,27 +1,31 @@
 /**
  * Stato del risparmio: le spese registrate ("ho fatto la spesa qui") e il contatore del mese.
  *
- * Le spese vivono sul telefono (AsyncStorage) e funzionano offline e in modalità demo. Con Supabase
- * configurato vengono anche sincronizzate con `registra_spesa`, che ricalcola le cifre lato server:
- * quando risponde, i valori del server sostituiscono quelli locali. Una spesa non ancora
- * sincronizzata (rete assente) viene ritentata all'avvio successivo; l'`id` locale rende il
- * ritentativo idempotente.
+ * Le spese vivono sul telefono e funzionano offline e in modalità demo. Con Supabase configurato si
+ * sincronizzano con `registra_spesa`, che ricalcola le cifre: i valori del server sostituiscono
+ * quelli locali. Anche gli annullamenti restano in coda finché il server non li ha ricevuti,
+ * altrimenti una spesa annullata offline resterebbe per sempre tra i dati dell'utente.
  */
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { createContext, type ReactNode, use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, type ReactNode, use, useCallback, useEffect, useMemo, useRef } from 'react';
+import { AppState } from 'react-native';
 
+import { useStatoSalvato } from '@/hooks/use-stato-salvato';
 import type { PianoNegozio } from '@/lib/confronto';
 import {
+  daInviare,
+  erroreDefinitivo,
   eSpesaValida,
   riepilogoMese,
   type RiepilogoMese,
   risparmioTotale,
   type SpesaRegistrata,
   spesaDaPiano,
+  trovaUguale,
 } from '@/lib/risparmio';
-import { assicuraSessioneAnonima, isSupabaseConfigured, supabase } from '@/lib/supabase';
+import { assicuraSessioneAnonima, supabase } from '@/lib/supabase';
 
 const CHIAVE_SPESE = 'supermarkettiamo:spese:v1';
+const CHIAVE_DA_CANCELLARE = 'supermarkettiamo:spese_da_cancellare:v1';
 /** Teniamo al massimo un anno di spese sul telefono. */
 const MAX_SPESE = 400;
 
@@ -30,114 +34,107 @@ type StatoRisparmio = {
   mese: RiepilogoMese;
   totale: number;
   pronto: boolean;
-  /** Registra le offerte comprate in un negozio. Restituisce la spesa, o undefined se non c'era nulla in offerta. */
-  registra: (piano: PianoNegozio) => SpesaRegistrata | undefined;
-  /** Annulla una spesa registrata per errore (anche sul server, se sincronizzata). */
+  /** Registra le offerte comprate in un negozio. Non fa nulla se non c'è niente in offerta o se è già registrata. */
+  registra: (piano: PianoNegozio) => void;
+  /** La spesa di oggi già registrata per questo piano, se c'è. */
+  giaRegistrata: (piano: PianoNegozio) => SpesaRegistrata | undefined;
+  /** Annulla una spesa registrata per errore, anche sul server. */
   annulla: (id: string) => void;
 };
 
 const RisparmioContext = createContext<StatoRisparmio | null>(null);
 
-type RispostaServer = { id: number; totale: number | string; risparmio: number | string };
-
-const soloNumeri = /^\d+$/;
-
-/** Le spese della modalità demo hanno id inventati: non hanno senso sul server. */
-function sincronizzabile(s: SpesaRegistrata): boolean {
-  return s.idServer === undefined && soloNumeri.test(s.negozioId) && s.righe.every((r) => soloNumeri.test(r.offertaId));
-}
-
-async function inviaAlServer(s: SpesaRegistrata): Promise<RispostaServer> {
-  if (!supabase) throw new Error('Supabase non è configurato.');
-  await assicuraSessioneAnonima();
-  const { data, error } = await supabase.rpc('registra_spesa', {
-    p_negozio_id: Number(s.negozioId),
-    p_righe: s.righe.map((r) => ({ offerta_id: Number(r.offertaId), confezioni: r.confezioni })),
-    p_registrata_il: s.registrataIl,
-    p_id_client: s.id,
-  });
-  if (error) throw error;
-  return data as RispostaServer;
-}
+const NESSUNA_SPESA: SpesaRegistrata[] = [];
+const NESSUN_ID: string[] = [];
+const leggiSpese = (x: unknown) => (Array.isArray(x) ? x.filter(eSpesaValida) : NESSUNA_SPESA);
+const leggiId = (x: unknown) =>
+  Array.isArray(x) ? x.filter((id): id is string => typeof id === 'string') : NESSUN_ID;
 
 let contatore = 0;
-const nuovoId = () => `s_${Date.now().toString(36)}_${(++contatore).toString(36)}`;
+const nuovoId = () =>
+  `s_${Date.now().toString(36)}_${(++contatore).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
 export function RisparmioProvider({ children }: { children: ReactNode }) {
-  const [spese, setSpese] = useState<SpesaRegistrata[]>([]);
-  const [pronto, setPronto] = useState(false);
-  const inVolo = useRef(new Set<string>());
+  const [spese, setSpese, speseLette] = useStatoSalvato(CHIAVE_SPESE, NESSUNA_SPESA, leggiSpese);
+  const [daCancellare, setDaCancellare, codaLetta] = useStatoSalvato(CHIAVE_DA_CANCELLARE, NESSUN_ID, leggiId);
+  const pronto = speseLette && codaLetta;
 
-  const sincronizza = useCallback((daInviare: SpesaRegistrata[]) => {
-    if (!isSupabaseConfigured) return;
-    for (const s of daInviare.filter(sincronizzabile)) {
-      if (inVolo.current.has(s.id)) continue;
-      inVolo.current.add(s.id);
-      inviaAlServer(s)
-        .then((r) =>
-          setSpese((attuali) =>
-            attuali.map((x) =>
-              x.id === s.id ? { ...x, idServer: r.id, totale: Number(r.totale), risparmio: Number(r.risparmio) } : x,
-            ),
-          ),
-        )
-        // Rete assente o offerta non più valida: la spesa resta locale e si ritenta al prossimo avvio.
-        .catch(() => {})
-        .finally(() => inVolo.current.delete(s.id));
+  // La sincronizzazione legge sempre l'ultimo stato, anche se cambia mentre aspetta la rete.
+  const ultimo = useRef({ spese, daCancellare });
+  useEffect(() => {
+    ultimo.current = { spese, daCancellare };
+  }, [spese, daCancellare]);
+
+  const inCorso = useRef(false);
+  const sincronizza = useCallback(async () => {
+    if (!supabase || inCorso.current) return;
+    inCorso.current = true;
+    // Ciò che è già stato tentato in questo giro: un errore di rete non deve creare un ciclo infinito.
+    const tentate = new Set<string>();
+    try {
+      for (;;) {
+        // Le spese annullate non sono più in `spese`: cancellarle per prime non può lasciarne copie.
+        const id = ultimo.current.daCancellare.find((x) => !tentate.has(x));
+        if (id) {
+          tentate.add(id);
+          await cancellaSpesa(id);
+          setDaCancellare((attuali) => attuali.filter((x) => x !== id));
+          continue;
+        }
+        const spesa = daInviare(ultimo.current.spese).find((s) => !tentate.has(s.id));
+        if (!spesa) return;
+        tentate.add(spesa.id);
+        const esito = await inviaSpesa(spesa);
+        setSpese((attuali) => attuali.map((s) => (s.id === spesa.id ? { ...s, ...esito } : s)));
+      }
+    } catch {
+      // Rete assente: tutto resta in coda per la prossima volta.
+    } finally {
+      inCorso.current = false;
     }
-  }, []);
+  }, [setSpese, setDaCancellare]);
 
+  // A ogni modifica, all'avvio e quando si riapre l'app.
   useEffect(() => {
-    let attivo = true;
-    AsyncStorage.getItem(CHIAVE_SPESE)
-      .then((raw) => {
-        if (!attivo || !raw) return;
-        const parsed: unknown = JSON.parse(raw);
-        const valide = Array.isArray(parsed) ? parsed.filter(eSpesaValida) : [];
-        setSpese(valide);
-        sincronizza(valide);
-      })
-      .catch(() => {
-        // Memoria illeggibile: si riparte da zero piuttosto che bloccare l'app.
-      })
-      .finally(() => {
-        if (attivo) setPronto(true);
-      });
-    return () => {
-      attivo = false;
-    };
+    if (pronto) void sincronizza();
+  }, [pronto, spese, daCancellare, sincronizza]);
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (stato) => {
+      if (stato === 'active') void sincronizza();
+    });
+    return () => sub.remove();
   }, [sincronizza]);
-
-  useEffect(() => {
-    if (!pronto) return;
-    AsyncStorage.setItem(CHIAVE_SPESE, JSON.stringify(spese)).catch(() => {});
-  }, [spese, pronto]);
 
   const registra = useCallback(
     (piano: PianoNegozio) => {
-      const spesa = spesaDaPiano(piano, new Date(), nuovoId());
-      if (!spesa) return undefined;
-      setSpese((attuali) => [spesa, ...attuali].slice(0, MAX_SPESE));
-      sincronizza([spesa]);
-      return spesa;
+      const nuova = spesaDaPiano(piano, new Date(), nuovoId());
+      if (!nuova) return;
+      setSpese((attuali) => (trovaUguale(attuali, nuova) ? attuali : [nuova, ...attuali].slice(0, MAX_SPESE)));
     },
-    [sincronizza],
+    [setSpese],
   );
 
   const annulla = useCallback(
     (id: string) => {
-      const spesa = spese.find((s) => s.id === id);
       setSpese((attuali) => attuali.filter((s) => s.id !== id));
-      if (spesa?.idServer !== undefined && supabase) {
-        // RLS: l'utente può cancellare solo le proprie spese.
-        void supabase.from('spese').delete().eq('id', spesa.idServer);
-      }
+      if (supabase) setDaCancellare((attuali) => (attuali.includes(id) ? attuali : [...attuali, id]));
     },
-    [spese],
+    [setSpese, setDaCancellare],
   );
 
   const valore = useMemo<StatoRisparmio>(
-    () => ({ spese, mese: riepilogoMese(spese), totale: risparmioTotale(spese), pronto, registra, annulla }),
+    () => ({
+      spese,
+      mese: riepilogoMese(spese),
+      totale: risparmioTotale(spese),
+      pronto,
+      registra,
+      giaRegistrata: (piano) => {
+        const spesa = spesaDaPiano(piano, new Date(), '');
+        return spesa && trovaUguale(spese, spesa);
+      },
+      annulla,
+    }),
     [spese, pronto, registra, annulla],
   );
 
@@ -148,4 +145,30 @@ export function useRisparmio(): StatoRisparmio {
   const stato = use(RisparmioContext);
   if (!stato) throw new Error('useRisparmio va usato dentro <RisparmioProvider>');
   return stato;
+}
+
+/* ---------- Chiamate a Supabase ---------- */
+
+/** Cosa cambia nella spesa dopo l'invio. Lancia un errore solo se conviene riprovare più tardi. */
+async function inviaSpesa(s: SpesaRegistrata): Promise<Partial<SpesaRegistrata>> {
+  await assicuraSessioneAnonima();
+  const { data, error } = await supabase!.rpc('registra_spesa', {
+    p_negozio_id: Number(s.negozioId),
+    p_righe: s.righe.map((r) => ({ offerta_id: Number(r.offertaId), confezioni: r.confezioni })),
+    p_registrata_il: s.registrataIl,
+    p_id_client: s.id,
+  });
+  if (error) {
+    if (erroreDefinitivo(error.code)) return { rifiutata: true };
+    throw error;
+  }
+  const r = data as { id: number; totale: number | string; risparmio: number | string };
+  return { idServer: r.id, totale: Number(r.totale), risparmio: Number(r.risparmio) };
+}
+
+/** Per `id_client`, così funziona anche se la risposta dell'invio non era mai arrivata. RLS: solo le proprie. */
+async function cancellaSpesa(id: string): Promise<void> {
+  await assicuraSessioneAnonima();
+  const { error } = await supabase!.from('spese').delete().eq('id_client', id);
+  if (error) throw error;
 }

@@ -8,10 +8,10 @@
  *      offerte della zona;
  *   3. `media_zona`: la mediana dei prezzi in offerta della zona. È un riferimento prudente (le
  *      offerte sono già scontate), quindi il risparmio stimato tende a essere per difetto.
- * Se non c'è nessun riferimento il risparmio è 0: non inventiamo cifre.
+ * Se in zona non c'è nessun prezzo la voce resta fuori dai totali: non inventiamo cifre.
  *
  * La stessa regola è implementata lato server in `public.prezzo_riferimento` (migrazione
- * 20261219000000): se la cambi qui, cambiala anche lì.
+ * 20261219000000), dove però è sempre per prodotto esatto: se la cambi qui, cambiala anche lì.
  */
 import type { DatiCatalogo, Offerta, VoceLista } from '@/data/types';
 import { prodottiDelGruppo } from '@/lib/catalogo';
@@ -30,31 +30,51 @@ export function prodottiAmmessi(dati: DatiCatalogo, voce: VoceLista): Set<string
   return new Set(prodottiDelGruppo(dati, voce.gruppoId).map((p) => p.id));
 }
 
+/** Il riferimento di zona di una voce, valido per qualunque formato di confezione. */
+export type RiferimentoZona = {
+  /** Prezzo di riferimento al kg/litro/pezzo. */
+  perUnita: number;
+  /** La confezione più comune tra le offerte: serve per stimare la voce dove non è in offerta. */
+  quantitaTipica: number;
+  fonte: Exclude<FonteRiferimento, 'prezzo_barrato'>;
+};
+
 /**
- * Riferimento "di zona" per una confezione della voce, calcolato su tutte le offerte passate
- * (già filtrate per validità e carta fedeltà dal chiamante).
+ * Riferimento "di zona" della voce, calcolato su tutte le offerte passate (già filtrate dal
+ * chiamante). Si ragiona al kg/litro perché una voce "qualsiasi marca" mescola confezioni diverse:
+ * confrontare 250 g con il prezzo di un chilo inventerebbe risparmi enormi.
  */
-export function riferimentoZona(offerteVoce: readonly Offerta[]): Riferimento | undefined {
-  const barrati = offerteVoce.flatMap((o) => (o.prezzoPrima ? [o.prezzoPrima] : []));
-  if (barrati.length > 0) return { valore: mediana(barrati), fonte: 'barrato_zona' };
-  if (offerteVoce.length > 0) return { valore: mediana(offerteVoce.map((o) => o.prezzo)), fonte: 'media_zona' };
-  return undefined;
+export function riferimentoZona(
+  offerteVoce: readonly Offerta[],
+  quantita: (o: Offerta) => number,
+): RiferimentoZona | undefined {
+  if (offerteVoce.length === 0) return undefined;
+  const barrati = offerteVoce.flatMap((o) => (o.prezzoPrima ? [o.prezzoPrima / quantita(o)] : []));
+  return {
+    perUnita: mediana(barrati.length > 0 ? barrati : offerteVoce.map((o) => o.prezzo / quantita(o))),
+    quantitaTipica: mediana(offerteVoce.map(quantita)),
+    fonte: barrati.length > 0 ? 'barrato_zona' : 'media_zona',
+  };
+}
+
+/** Il riferimento di zona per una confezione di `quantita` kg/litri/pezzi. */
+export function riferimentoConfezione(zona: RiferimentoZona, quantita = zona.quantitaTipica): Riferimento {
+  return { valore: arrotonda(zona.perUnita * quantita), fonte: zona.fonte };
 }
 
 /** Riferimento per un'offerta specifica: il suo prezzo barrato, altrimenti quello di zona. */
-export function riferimentoOfferta(offerta: Offerta, zona: Riferimento | undefined): Riferimento | undefined {
+export function riferimentoOfferta(offerta: Offerta, quantita: number, zona: RiferimentoZona): Riferimento {
   if (offerta.prezzoPrima && offerta.prezzoPrima > offerta.prezzo) {
     return { valore: offerta.prezzoPrima, fonte: 'prezzo_barrato' };
   }
-  return zona;
+  return riferimentoConfezione(zona, quantita);
 }
 
 /**
  * Risparmio su `confezioni` pezzi pagati `prezzo` ciascuno. Mai negativo: se l'offerta scelta è
  * sopra il riferimento, il risparmio è semplicemente zero.
  */
-export function risparmio(prezzo: number, confezioni: number, riferimento: Riferimento | undefined): number {
-  if (!riferimento) return 0;
+export function risparmio(prezzo: number, confezioni: number, riferimento: Riferimento): number {
   return arrotonda(Math.max(0, riferimento.valore - prezzo) * confezioni);
 }
 
