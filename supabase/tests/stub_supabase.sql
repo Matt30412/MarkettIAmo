@@ -25,3 +25,4 @@ end $$;
 drop extension if exists postgis_tiger_geocoder cascade;
 drop extension if exists postgis_topology cascade;
 drop extension if exists postgis cascade;
+drop extension if exists fuzzystrmatch cascade;
