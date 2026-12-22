@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from pipeline.connettori import REGISTRO, FileTroppoGrande, FonteNonAmmessa, RobotsVieta
-from pipeline.connettori.catene import ConnettoreMD, ZONA_PILOTA
+from pipeline.connettori.catene import ZONA_PILOTA, ConnettoreMD
 from pipeline.connettori.pagina_ufficiale import volantini_da_html
 from pipeline.connettori.validita import date_validita
 

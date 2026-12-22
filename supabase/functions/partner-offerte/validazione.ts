@@ -313,18 +313,6 @@ function round2(n: number): number {
 }
 
 /**
- * Calcola tutti i controlli non-null per verificare se l'offerta è idonea
- * alla pubblicazione diretta (nessun `false` nei controlli applicabili).
- */
-export function tuttiControlliOk(controlli: ControlliOfferta): boolean {
-  return (
-    controlli.prezzo_plausibile === true &&
-    controlli.date_valide === true &&
-    (controlli.sconto_plausibile === null || controlli.sconto_plausibile === true)
-  );
-}
-
-/**
  * Valida una singola offerta partner rispetto alle regole di prodotto,
  * assenza di campi immagine e isolamento sui soli `negoziAutorizzati`.
  */

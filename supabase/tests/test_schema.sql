@@ -10,7 +10,7 @@ select id, 'Barilla', 'Spaghetti n.5', 0.5, '500 g' from public.gruppi where nom
 insert into public.offerte (volantino_id, catena_id, prodotto_id, descrizione, prezzo, prezzo_prima,
                             valida_dal, valida_al, url_fonte, pagina_volantino)
 select v.id, 'crai', p.id, 'Barilla Spaghetti n.5 500 g', 0.89, 1.29, current_date - 1, current_date + 6,
-       v.url_fonte || '#pagina=3', 3
+       v.url_fonte || '#page=3', 3
 from public.volantini v, public.prodotti p limit 1;
 insert into public.pubblicazioni (volantino_id) select id from public.volantini limit 1;
 

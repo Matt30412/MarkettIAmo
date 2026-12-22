@@ -206,7 +206,7 @@ create table public.offerte (
   condizioni text,                     -- "max 3 pezzi", "dal 2° pezzo"...
   valida_dal date not null,
   valida_al date not null,
-  -- Link alla fonte del prezzo: OBBLIGATORIO. Pagina ufficiale del volantino (con #pagina se c'è).
+  -- Link alla fonte del prezzo: OBBLIGATORIO. Pagina ufficiale del volantino (la pagina sta in `pagina_volantino`).
   url_fonte text not null check (url_fonte ~ '^https://[^\s]+$'),
   pagina_volantino int check (pagina_volantino is null or pagina_volantino > 0),
   -- Nascosta quando una segnalazione viene confermata, in attesa di correzione.

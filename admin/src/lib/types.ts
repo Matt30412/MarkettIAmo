@@ -87,19 +87,16 @@ export interface Volantino {
   pubblicato_il: string | null;
 }
 
+/** Confronto col secondo modello, come lo scrive la pipeline (`VerificaSecondaria` in modelli.py). */
 export interface VerificaSecondaria {
-  modello?: string;
-  provider?: string;
-  confidenza?: number;
-  nome_letto?: string | null;
-  marca_letta?: string | null;
-  formato_letto?: string | null;
-  prezzo?: number | null;
-  prezzo_prima?: number | null;
-  solo_con_carta?: boolean | null;
-  differenze?: string[];
-  accordo?: boolean;
-  note?: string | null;
+  accordo_prezzo: boolean;
+  accordo_formato: boolean;
+  differenze: string[];
+  modello_verificatore: string;
+  provider_verificatore: string | null;
+  /** Dentro il JSON i decimali di Python diventano stringhe. */
+  prezzo_verificatore: string | number | null;
+  formato_verificatore: string | null;
 }
 
 export type ControlliMap = Record<string, boolean | null>;
@@ -131,6 +128,7 @@ export interface CodaRevisioneRiga {
   catena_id: string;
   volantino_titolo: string | null;
   url_fonte: string;
+  url_pdf: string | null;
   volantino_dal: string | null;
   volantino_al: string | null;
 }
@@ -220,28 +218,6 @@ export interface CodaInvioPartner {
   negozio_nome: string;
   catena_id: string;
   comune: string;
-}
-
-export interface OffertaPubblicata {
-  id: number;
-  riga_id: number | null;
-  volantino_id: number | null;
-  catena_id: string;
-  prodotto_id: number;
-  descrizione: string;
-  prezzo: number;
-  prezzo_prima: number | null;
-  solo_con_carta: boolean;
-  condizioni: string | null;
-  valida_dal: string;
-  valida_al: string;
-  url_fonte: string;
-  pagina_volantino: number | null;
-  origine: 'volantino' | 'partner_api' | 'manuale';
-  partner_id: number | null;
-  negozio_id: number | null;
-  nascosta: boolean;
-  pubblicata_il: string;
 }
 
 export type AdminTab = 'dashboard' | 'revisione' | 'segnalazioni' | 'partner';

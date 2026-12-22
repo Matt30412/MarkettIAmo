@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { CheckCircle2, Clock, ExternalLink, EyeOff, Flag, XCircle } from 'lucide-react';
-import { useAdminData } from '../lib/adminStore';
+import { useAdminData, type EsitoSegnalazione } from '../lib/adminStore';
 import type { MotivoSegnalazione } from '../lib/types';
+import { formattaPrezzo, linkPagina } from '../lib/util';
 
 const MOTIVO_LABELS: Record<MotivoSegnalazione, string> = {
   prezzo: 'Prezzo errato',
@@ -18,21 +19,10 @@ export function Segnalazioni() {
   const [noteById, setNoteById] = useState<Record<number, string>>({});
   const [busyId, setBusyId] = useState<number | null>(null);
 
-  async function handleResolve(
-    id: number,
-    esito: 'in_verifica' | 'confermata' | 'respinta',
-  ) {
+  async function handleResolve(id: number, esito: EsitoSegnalazione) {
     setBusyId(id);
-    try {
-      await risolviSegnalazione(id, esito, noteById[id] ?? '');
-    } finally {
-      setBusyId(null);
-    }
-  }
-
-  function buildFonteUrl(urlFonte: string, pagina: number | null): string {
-    if (!pagina || urlFonte.includes('#pagina=')) return urlFonte;
-    return `${urlFonte}#pagina=${pagina}`;
+    await risolviSegnalazione(id, esito, noteById[id] ?? '');
+    setBusyId(null);
   }
 
   return (
@@ -120,13 +110,13 @@ export function Segnalazioni() {
 
                       <td className="text-nowrap">
                         <div>
-                          Pubblicato: <strong>€ {Number(s.prezzo).toFixed(2)}</strong>
+                          Pubblicato: <strong>{formattaPrezzo(s.prezzo)}</strong>
                         </div>
                         <div>
                           Visto:{' '}
                           {s.prezzo_visto !== null ? (
                             <strong className="text-danger">
-                              € {Number(s.prezzo_visto).toFixed(2)}
+                              {formattaPrezzo(s.prezzo_visto)}
                             </strong>
                           ) : (
                             <span className="text-muted">—</span>
@@ -136,7 +126,7 @@ export function Segnalazioni() {
 
                       <td>
                         <a
-                          href={buildFonteUrl(s.url_fonte, s.pagina_volantino)}
+                          href={linkPagina(s.url_fonte, s.pagina_volantino)}
                           target="_blank"
                           rel="noreferrer"
                           className="link-external"

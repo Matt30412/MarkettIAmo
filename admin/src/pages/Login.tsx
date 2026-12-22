@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { AlertCircle, Lock, ShieldCheck, Sparkles } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { messaggioErrore } from '../lib/util';
 
 interface LoginProps {
   externalError?: string | null;
@@ -11,7 +12,7 @@ export function Login({ externalError, onEnterDemo }: LoginProps) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(externalError ?? null);
+  const [error, setError] = useState<string | null>(null);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -19,23 +20,14 @@ export function Login({ externalError, onEnterDemo }: LoginProps) {
     setError(null);
     setSubmitting(true);
     try {
-      const { data, error: signInError } = await supabase.auth.signInWithPassword({
+      // Il ruolo di amministratore lo controlla App, che riceve la nuova sessione.
+      const { error: signInError } = await supabase.auth.signInWithPassword({
         email: email.trim(),
         password,
       });
-      if (signInError) {
-        setError(signInError.message);
-        return;
-      }
-      const role = data.user?.app_metadata?.role;
-      if (role !== 'admin') {
-        await supabase.auth.signOut();
-        setError(
-          'Accesso negato: questo account non possiede il ruolo admin in app_metadata.role.',
-        );
-      }
+      if (signInError) setError(signInError.message);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Errore imprevisto durante il login.');
+      setError(messaggioErrore(err, 'Errore imprevisto durante il login.'));
     } finally {
       setSubmitting(false);
     }

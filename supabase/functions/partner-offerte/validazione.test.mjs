@@ -4,7 +4,6 @@ import assert from 'node:assert/strict';
 import {
   CAMPI_IMMAGINE_VIETATI,
   parseCsvOfferte,
-  tuttiControlliOk,
   validaOffertaPartner,
   validaPartitaIva,
   validaRichiestaPartner,
@@ -129,7 +128,6 @@ describe('validaOffertaPartner', () => {
         sconto_plausibile: true,
         date_valide: true,
       });
-      assert.equal(tuttiControlliOk(res.controlli), true);
     }
   });
 
@@ -139,7 +137,6 @@ describe('validaOffertaPartner', () => {
     assert.equal(res.ok, true);
     if (res.ok) {
       assert.equal(res.controlli.sconto_plausibile, null);
-      assert.equal(tuttiControlliOk(res.controlli), true);
     }
   });
 
@@ -216,7 +213,6 @@ describe('validaOffertaPartner', () => {
         sconto_plausibile: false,
         date_valide: false,
       });
-      assert.equal(tuttiControlliOk(res.controlli), false);
     }
   });
 
@@ -238,7 +234,6 @@ describe('validaOffertaPartner', () => {
         sconto_plausibile: true,
         date_valide: true,
       });
-      assert.equal(tuttiControlliOk(resEdgeOk.controlli), true);
     }
   });
 });
