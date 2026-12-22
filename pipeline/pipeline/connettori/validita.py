@@ -10,7 +10,7 @@ Se il testo è ambiguo si restituisce (None, None): le date arriveranno dalla le
 from __future__ import annotations
 
 import re
-from datetime import date, timedelta
+from datetime import date
 
 MESI = {
     "gennaio": 1, "febbraio": 2, "marzo": 3, "aprile": 4, "maggio": 5, "giugno": 6,
@@ -20,12 +20,12 @@ _MESE = "|".join(MESI)
 
 # "dal 15 [dicembre] al 28 dicembre [2026]"
 _TESTUALE = re.compile(
-    rf"(?:dal\s+)?(\d{{1,2}})(?:\s+({_MESE}))?(?:\s+(\d{{4}}))?\s*(?:al|-|–)\s*(\d{{1,2}})\s+({_MESE})(?:\s+(\d{{4}}))?",
+    rf"(?:dal\s+)?(\d{{1,2}})[°º]?(?:\s+({_MESE}))?(?:\s+(\d{{4}}))?\s*(?:al|-|–)\s*(\d{{1,2}})\s+({_MESE})(?:\s+(\d{{4}}))?",
     re.IGNORECASE,
 )
 # "15/12[/2026] al|- 28/12[/2026]" con / . o -
 _NUMERICA = re.compile(
-    r"(\d{1,2})[/.](\d{1,2})(?:[/.](\d{2,4}))?\s*(?:al|-|–)\s*(\d{1,2})[/.](\d{1,2})(?:[/.](\d{2,4}))?",
+    r"(\d{1,2})[/.](\d{1,2})(?:[/.](\d{4}|\d{2}))?\s*(?:al|-|–)\s*(\d{1,2})[/.](\d{1,2})(?:[/.](\d{4}|\d{2}))?",
     re.IGNORECASE,
 )
 _FINO_AL = re.compile(rf"fino\s+al\s+(\d{{1,2}})\s+({_MESE})(?:\s+(\d{{4}}))?", re.IGNORECASE)
@@ -38,17 +38,31 @@ def _anno(valore: str | None) -> int | None:
     return n + 2000 if n < 100 else n
 
 
+def _piu_vicina(giorno: int, mese: int, oggi: date) -> date:
+    """Senza anno sul volantino vale la data più vicina a oggi: a dicembre "7 gennaio" è dell'anno dopo."""
+    candidate = []
+    for anno in (oggi.year - 1, oggi.year, oggi.year + 1):
+        try:
+            candidate.append(date(anno, mese, giorno))
+        except ValueError:
+            continue  # 29 febbraio di un anno non bisestile, o data impossibile
+    if not candidate:
+        raise ValueError(f"data impossibile: {giorno}/{mese}")
+    return min(candidate, key=lambda d: abs(d - oggi))
+
+
 def _costruisci(
     g1: int, m1: int, a1: int | None, g2: int, m2: int, a2: int | None, oggi: date
 ) -> tuple[date | None, date | None]:
+    a_cavallo = m1 > m2  # "dal 29 dicembre al 7 gennaio"
     try:
-        anno_al = a2 or a1 or oggi.year
-        al = date(anno_al, m2, g2)
-        anno_dal = a1 or (anno_al - 1 if m1 > m2 else anno_al)
-        dal = date(anno_dal, m1, g1)
-        if a2 is None and a1 is None and al < oggi - timedelta(days=180):
-            # "dal 29 dicembre al 7 gennaio" letto a dicembre: il 7 gennaio è dell'anno dopo.
-            dal, al = date(dal.year + 1, m1, g1), date(al.year + 1, m2, g2)
+        if a2 is not None:
+            al = date(a2, m2, g2)
+        elif a1 is not None:
+            al = date(a1 + a_cavallo, m2, g2)
+        else:
+            al = _piu_vicina(g2, m2, oggi)
+        dal = date(a1 if a1 is not None else al.year - a_cavallo, m1, g1)
     except ValueError:
         return None, None
     if al < dal or (al - dal).days > 62:
@@ -73,7 +87,9 @@ def date_validita(testo: str | None, oggi: date | None = None) -> tuple[date | N
     if m := _FINO_AL.search(testo):
         g, mese, a = m.groups()
         try:
-            al = date(_anno(a) or oggi.year, MESI[mese.lower()], int(g))
+            anno = _anno(a)
+            m1 = MESI[mese.lower()]
+            al = date(anno, m1, int(g)) if anno else _piu_vicina(int(g), m1, oggi)
         except ValueError:
             return None, None
         return None, al

@@ -5,13 +5,12 @@ from __future__ import annotations
 import html
 import re
 import time
-from decimal import Decimal, InvalidOperation
 from typing import Any
 
 import httpx
 
 from ..modelli import PaginaRenderizzata, RigaLetta, RisultatoEstrazione
-from .base import ErroreEstrattore, EstrattorePagina
+from .base import ErroreEstrattore, EstrattorePagina, parsa_decimale
 
 _RE_TR = re.compile(r"<tr[^>]*>(.*?)</tr>", re.DOTALL | re.IGNORECASE)
 _RE_TD = re.compile(r"<t[dh][^>]*>(.*?)</t[dh]>", re.DOTALL | re.IGNORECASE)
@@ -26,21 +25,21 @@ _RE_FORMATO_INLINE = re.compile(
 )
 _RE_CARTA = re.compile(r"\b(?:con\s+carta|solo\s+carta|fidaty|club|socio)\b", re.IGNORECASE)
 _RE_PRIMA_PREZZO = re.compile(
-    r"(?:prima|da|anzich[eé]|listino)\s*:?\s*€?\s*(\d{1,4}[.,]\d{2})\s*€?",
+    r"\b(?:prima|da|anzich[eé]|listino)\s*:?\s*€?\s*(\d{1,4}[.,]\d{2})\s*€?",
+    re.IGNORECASE,
+)
+
+
+# "€ 2,58/kg", "2,58 € al kg", "€/kg 2,58": prezzo al kg/litro, non il prezzo della confezione.
+_RE_PREZZO_UNITARIO = re.compile(
+    r"(?:€\s*)?(?P<u1>\d{1,4}[.,]\d{1,2})\s*€?\s*(?:/|al\s+)\s*(?:kg|l|lt|litro|pz)\b"
+    r"|€\s*/\s*(?:kg|l|lt|pz)\s*(?P<u2>\d{1,4}[.,]\d{1,2})",
     re.IGNORECASE,
 )
 
 
 def _pulisci_html(testo: str) -> str:
     return re.sub(r"\s+", " ", html.unescape(_RE_TAG.sub(" ", testo))).strip()
-
-
-def _decimale_da_str(s: str) -> Decimal | None:
-    try:
-        d = Decimal(s.replace(",", "."))
-    except InvalidOperation:
-        return None
-    return d if d.is_finite() and d > 0 else None
 
 
 def estrai_testo_da_mineru_json(dati: dict[str, Any] | list[Any], numero_pagina: int | None = None) -> str:
@@ -98,35 +97,32 @@ def _testo_da_blocco_mineru(blocco: dict[str, Any]) -> str:
     return ""
 
 
-def _riga_da_testo_breve(testo: str, prezzo_prima_hint: Decimal | None = None) -> RigaLetta | None:
-    prezzi = [
-        _decimale_da_str(m.group("p1") or m.group("p2"))
-        for m in _RE_PREZZO.finditer(testo)
-    ]
-    prezzi_validi = [p for p in prezzi if p is not None]
-    if not prezzi_validi:
+def _riga_da_testo_breve(testo: str) -> RigaLetta | None:
+    # Prima si tolgono prezzo al kg e prezzo barrato: quello che resta è il prezzo dell'offerta.
+    resto = testo
+    prezzo_unitario = prezzo_prima = None
+    if m := _RE_PREZZO_UNITARIO.search(resto):
+        prezzo_unitario = parsa_decimale(m["u1"] or m["u2"])
+        resto = _RE_PREZZO_UNITARIO.sub(" ", resto)
+    if m := _RE_PRIMA_PREZZO.search(resto):
+        prezzo_prima = parsa_decimale(m[1])
+        resto = _RE_PRIMA_PREZZO.sub(" ", resto)
+
+    trovati = (parsa_decimale(m["p1"] or m["p2"]) for m in _RE_PREZZO.finditer(resto))
+    prezzi = [p for p in trovati if p is not None]
+    if not prezzi:
         return None
+    prezzo = prezzi[0]
+    if prezzo_prima is None and len(prezzi) >= 2 and prezzi[1] > prezzo:
+        prezzo_prima = prezzi[1]
 
-    prezzo = prezzi_validi[0]
-    prezzo_prima = prezzo_prima_hint
-    if prezzo_prima is None:
-        m_prima = _RE_PRIMA_PREZZO.search(testo)
-        if m_prima:
-            prezzo_prima = _decimale_da_str(m_prima.group(1))
-        elif len(prezzi_validi) >= 2 and prezzi_validi[1] > prezzo:
-            prezzo_prima = prezzi_validi[1]
-
-    formato_match = _RE_FORMATO_INLINE.search(testo)
+    nome = _RE_PREZZO.sub(" ", resto)
+    formato_match = _RE_FORMATO_INLINE.search(nome)
     formato = formato_match.group(0).strip() if formato_match else None
-    solo_con_carta = bool(_RE_CARTA.search(testo))
-
-    nome = _RE_PREZZO.sub(" ", testo)
-    nome = _RE_PRIMA_PREZZO.sub(" ", nome)
     if formato:
         nome = nome.replace(formato, " ")
-    nome = re.sub(r"[|•\-–]+", " ", nome)
-    nome = re.sub(r"\s+", " ", nome).strip(" ,:;.")
-    if not nome or len(nome) < 2:
+    nome = re.sub(r"[|•\-–\s]+", " ", nome).strip(" ,:;.()")
+    if len(nome) < 2:
         return None
 
     return RigaLetta(
@@ -134,7 +130,8 @@ def _riga_da_testo_breve(testo: str, prezzo_prima_hint: Decimal | None = None) -
         formato=formato,
         prezzo=prezzo,
         prezzo_prima=prezzo_prima,
-        solo_con_carta=solo_con_carta,
+        prezzo_unitario=prezzo_unitario,
+        solo_con_carta=bool(_RE_CARTA.search(testo)),
         confidenza=0.75,
     )
 
@@ -159,11 +156,9 @@ def estrai_righe_da_markdown(markdown: str) -> list[RigaLetta]:
             continue
         # 2. Righe di tabelle Markdown `| Prodotto | 500 g | € 1,29 |`
         if "|" in linea:
-            celle = [c.strip() for c in linea.strip("|").split("|") if c.strip()]
-            riga = _riga_da_testo_breve(" ".join(celle))
-        else:
-            # 3. Righe elenco/testo con prezzo esplicito
-            riga = _riga_da_testo_breve(linea)
+            linea = " ".join(c.strip() for c in linea.strip("|").split("|") if c.strip())
+        # 3. Righe elenco/testo con prezzo esplicito
+        riga = _riga_da_testo_breve(linea)
         if riga is not None:
             righe.append(riga)
 
@@ -202,6 +197,8 @@ class EstrattoreMinerU:
     def close(self) -> None:
         if not self._client_esterno:
             self._client.close()
+        if self.estrattore_testuale is not None:
+            self.estrattore_testuale.close()
 
     def da_output(
         self,

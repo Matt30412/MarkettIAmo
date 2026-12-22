@@ -12,8 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .base import NegozioCatena
-from .geo import distanza_km
+from .base import NegozioCatena, entro_raggio
 from .pagina_ufficiale import ConnettorePaginaVolantini
 
 ZONA_PILOTA = "Campi Flegrei"  # = zone_volantino.nome nel seed
@@ -70,9 +69,7 @@ class ConnettoreDesparCentroSud(ConnettorePaginaVolantini):
 
     def negozi_vicini(self, lat: float, lng: float, raggio_km: float = 10) -> list[NegozioCatena]:
         risposta = self.get(f"{URL_DESPAR}/SearchPdvs?lat={lat:.4f}&lng={lng:.4f}")
-        return [
-            n for n in negozi_despar_da_json(risposta.json()) if distanza_km(lat, lng, n.lat, n.lng) <= raggio_km
-        ]
+        return entro_raggio(negozi_despar_da_json(risposta.json()), lat, lng, raggio_km)
 
 
 class ConnettoreDeco(ConnettorePaginaVolantini):

@@ -63,7 +63,8 @@ end $$;
 -- 4. Anonimo senza accesso non può segnalare né leggere lo staging
 do $$ begin
   begin perform public.segnala_errore(1, 'prezzo'); raise exception 'FALLITO: segnalazione senza utente';
-  exception when invalid_authorization_specification then raise notice 'OK 4: serve un utente per segnalare'; end;
+  exception when insufficient_privilege or invalid_authorization_specification then
+    raise notice 'OK 4: serve un utente per segnalare'; end;
   if (select count(*) from public.volantini) <> 0 then raise exception 'FALLITO: staging visibile ad anon'; end if;
   raise notice 'OK 4b: staging non visibile al pubblico';
 end $$;
@@ -103,6 +104,85 @@ do $$ begin
   if jsonb_array_length(public.pacchetto_zona(40.7975, 14.0495, 10) -> 'offerte') <> 0 then
     raise exception 'FALLITO: offerta segnalata ancora visibile'; end if;
   raise notice 'OK 6b: offerta con errore confermato nascosta';
+end $$;
+reset role;
+-- 7. Sicurezza: inserimento diretto in segnalazioni non può retrodatare né precompilare l'esito
+select set_config('test.offerta', (select min(id)::text from public.offerte), false);
+set role authenticated;
+select set_config('request.jwt.claims', '{"sub":"44444444-4444-4444-4444-444444444444"}', false);
+do $$ declare r record; begin
+  insert into public.segnalazioni (offerta_id, utente_id, motivo, stato, creata_il, esito_nota, risolta_il, risolta_da)
+  values (current_setting('test.offerta')::bigint, auth.uid(), 'altro', 'aperta',
+          now() - interval '2 days', 'finto', now(), gen_random_uuid());
+  select * into r from public.segnalazioni where utente_id = auth.uid();
+  if r.creata_il < now() - interval '1 minute' then raise exception 'FALLITO: segnalazione retrodatata'; end if;
+  if r.esito_nota is not null or r.risolta_il is not null or r.risolta_da is not null then
+    raise exception 'FALLITO: campi esito precompilati dal client'; end if;
+  raise notice 'OK 7: segnalazione diretta normalizzata (data del server, esito vuoto)';
+end $$;
+
+-- 7b. Il limite di 20 al giorno vale anche per gli inserimenti diretti retrodatati
+do $$ declare o bigint; n int := 0; begin
+  -- servono offerte diverse (una sola segnalazione aperta per offerta): se ne creano 25 come admin
+  reset role;
+  for i in 1..25 loop
+    insert into public.offerte (volantino_id, catena_id, prodotto_id, descrizione, prezzo, valida_dal, valida_al, url_fonte)
+    select volantino_id, catena_id, prodotto_id, 'limite ' || i, 1, current_date, current_date, url_fonte
+    from public.offerte limit 1;
+  end loop;
+  set role authenticated;
+  perform set_config('request.jwt.claims', '{"sub":"55555555-5555-5555-5555-555555555555"}', false);
+  for o in select id from public.offerte where descrizione like 'limite %' loop
+    begin
+      insert into public.segnalazioni (offerta_id, utente_id, motivo, creata_il)
+      values (o, auth.uid(), 'altro', now() - interval '3 days');
+      n := n + 1;
+    exception when raise_exception then exit;
+    end;
+  end loop;
+  if n <> 20 then raise exception 'FALLITO: inserite % segnalazioni, limite 20', n; end if;
+  raise notice 'OK 7b: limite giornaliero non aggirabile retrodatando';
+end $$;
+reset role;
+
+-- 8. Permessi: anon non esegue funzioni non concesse; PostGIS fuori da public
+do $$ begin
+  if has_function_privilege('anon', 'public.segnala_errore(bigint,text,text,numeric)', 'execute') then
+    raise exception 'FALLITO: anon può eseguire segnala_errore'; end if;
+  if has_function_privilege('anon', 'public.risolvi_segnalazione(bigint,text,text)', 'execute') then
+    raise exception 'FALLITO: anon può eseguire risolvi_segnalazione'; end if;
+  if exists (select 1 from pg_tables where schemaname = 'public' and tablename = 'spatial_ref_sys') then
+    raise exception 'FALLITO: spatial_ref_sys esposta in public'; end if;
+  if exists (select 1 from pg_tables where schemaname = 'public' and not rowsecurity) then
+    raise exception 'FALLITO: tabella in public senza RLS: %',
+      (select string_agg(tablename, ', ') from pg_tables where schemaname = 'public' and not rowsecurity); end if;
+  raise notice 'OK 8: permessi delle funzioni ristretti, nessuna tabella public senza RLS';
+end $$;
+
+-- 9. Disclaimer: data decisa dal server, versione deve esistere
+set role authenticated;
+select set_config('request.jwt.claims', '{"sub":"11111111-1111-1111-1111-111111111111"}', false);
+do $$ begin
+  insert into public.accettazioni_disclaimer (versione, accettato_il) values (1, '2000-01-01');
+  if (select accettato_il from public.accettazioni_disclaimer where versione = 1) < now() - interval '1 minute' then
+    raise exception 'FALLITO: data di accettazione decisa dal client'; end if;
+  begin insert into public.accettazioni_disclaimer (versione) values (999);
+    raise exception 'FALLITO: accettata versione inesistente';
+  exception when foreign_key_violation then null; end;
+  raise notice 'OK 9: accettazione del disclaimer con data del server e versione valida';
+end $$;
+reset role;
+
+-- 10. Le modifiche alle offerte finiscono nel registro, leggibile solo dagli admin
+do $$ begin
+  if (select count(*) from public.registro_offerte where operazione = 'UPDATE') < 1 then
+    raise exception 'FALLITO: modifica offerta non registrata'; end if;
+end $$;
+set role authenticated;
+select set_config('request.jwt.claims', '{"sub":"11111111-1111-1111-1111-111111111111"}', false);
+do $$ begin
+  if (select count(*) from public.registro_offerte) <> 0 then raise exception 'FALLITO: registro visibile a utenti'; end if;
+  raise notice 'OK 10: registro delle offerte scritto e riservato agli admin';
 end $$;
 reset role;
 \echo TUTTI I TEST PASSATI

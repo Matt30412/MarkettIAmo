@@ -30,6 +30,11 @@ def test_supabase_client_storage_e_staging():
             return httpx.Response(200, json=[{"id": 10, **(body_json or {})}])
         if req.url.path == "/rest/v1/pagine" and req.method == "POST":
             return httpx.Response(201, json=[{"id": 55, **(body_json or {})}])
+        if req.url.path == "/rest/v1/righe_estratte" and req.method == "DELETE":
+            # Solo la pagina indicata e solo le righe che nessuno ha ancora revisionato.
+            assert req.url.params["pagina_id"] == "eq.55"
+            assert req.url.params["stato"] == "in.(da_controllare,da_rivedere)"
+            return httpx.Response(204)
         if req.url.path == "/rest/v1/righe_estratte" and req.method == "POST":
             return httpx.Response(
                 201,
@@ -97,7 +102,7 @@ def test_supabase_client_storage_e_staging():
         ),
     )
 
-    righe_db = db.inserisci_righe_estratte(55, [riga_ver])
+    righe_db = db.sostituisci_righe_estratte(55, [riga_ver])
     assert len(righe_db) == 1
     record = righe_db[0]
     assert record["pagina_id"] == 55

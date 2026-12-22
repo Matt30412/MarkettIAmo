@@ -18,16 +18,27 @@ class ErroreSupabase(RuntimeError):
     """Errore restituito dalle API REST o Storage di Supabase."""
 
 
+class ConflittoSupabase(ErroreSupabase):
+    """La scrittura viola un vincolo di unicità (HTTP 409): ripeterla non serve."""
+
+
 def _serializza_valore(val: Any) -> Any:
     if isinstance(val, Stato):
         return val.value
     if isinstance(val, (date, datetime)):
         return val.isoformat()
-    if isinstance(val, Decimal):
-        return str(val)
-    if isinstance(val, HttpUrl):
+    if isinstance(val, (Decimal, HttpUrl)):
         return str(val)
     return val
+
+
+def _prima_riga(risposta: httpx.Response) -> dict[str, Any]:
+    righe = risposta.json()
+    if isinstance(righe, list):
+        if not righe:
+            raise ErroreSupabase("Supabase non ha restituito la riga scritta (id inesistente?)")
+        return righe[0]
+    return righe
 
 
 class SupabaseClient:
@@ -73,12 +84,22 @@ class SupabaseClient:
             risp.raise_for_status()
             return risp
         except httpx.HTTPStatusError as exc:
-            raise ErroreSupabase(
+            tipo = ConflittoSupabase if exc.response.status_code == 409 else ErroreSupabase
+            raise tipo(
                 f"Errore Supabase {exc.response.status_code} su {metodo} {percorso}: "
                 f"{exc.response.text[:300]}"
             ) from exc
         except httpx.HTTPError as exc:
             raise ErroreSupabase(f"Errore rete Supabase su {metodo} {percorso}: {exc}") from exc
+
+    def _aggiorna(self, tabella: str, filtri: dict[str, str], campi: dict[str, Any]) -> httpx.Response:
+        return self._esegui(
+            "PATCH",
+            f"/rest/v1/{tabella}",
+            params=filtri,
+            json={k: _serializza_valore(v) for k, v in campi.items()},
+            headers={"Prefer": "return=representation"},
+        )
 
     # ------------------------------------------------------------------
     # Storage privato (bucket `volantini`)
@@ -143,33 +164,27 @@ class SupabaseClient:
             json=payload,
             headers={"Prefer": "return=representation"},
         )
-        righe = risp.json()
-        return righe[0] if isinstance(righe, list) and righe else righe
+        return _prima_riga(risp)
 
     def aggiorna_volantino(self, volantino_id: int, **campi: Any) -> dict[str, Any]:
-        payload = {k: _serializza_valore(v) for k, v in campi.items()}
-        risp = self._esegui(
-            "PATCH",
-            f"/rest/v1/volantini?id=eq.{volantino_id}",
-            json=payload,
-            headers={"Prefer": "return=representation"},
-        )
-        righe = risp.json()
-        return righe[0] if isinstance(righe, list) and righe else righe
+        return _prima_riga(self._aggiorna("volantini", {"id": f"eq.{volantino_id}"}, campi))
 
-    def ottieni_volantini_per_stato(self, stato: Stato | str, *, limite: int = 20) -> list[dict[str, Any]]:
-        stato_val = stato.value if isinstance(stato, Stato) else stato
-        risp = self._esegui(
-            "GET",
-            "/rest/v1/volantini",
-            params={
-                "stato": f"eq.{stato_val}",
-                "order": "scoperto_il.asc",
-                "limit": str(limite),
-            },
-        )
-        dati = risp.json()
-        return dati if isinstance(dati, list) else []
+    def cambia_stato_volantino(self, volantino_id: int, *, da: Stato, a: Stato, **campi: Any) -> bool:
+        """Passa da uno stato all'altro solo se il volantino è ancora in `da`.
+
+        False = un'altra esecuzione è arrivata prima: il volantino non va toccato.
+        """
+        filtri = {"id": f"eq.{volantino_id}", "stato": f"eq.{da.value}"}
+        return bool(self._aggiorna("volantini", filtri, {"stato": a, **campi}).json())
+
+    def ottieni_volantini_per_stato(
+        self, stato: Stato, *, limite: int = 20, fermi_da_prima_di: datetime | None = None
+    ) -> list[dict[str, Any]]:
+        params = {"stato": f"eq.{stato.value}", "order": "scoperto_il.asc", "limit": str(limite)}
+        if fermi_da_prima_di is not None:
+            params["aggiornato_il"] = f"lt.{fermi_da_prima_di.isoformat()}"
+        risp = self._esegui("GET", "/rest/v1/volantini", params=params)
+        return risp.json()
 
     # ------------------------------------------------------------------
     # Tabella `pagine`
@@ -203,19 +218,10 @@ class SupabaseClient:
             json=payload,
             headers={"Prefer": prefer},
         )
-        righe = risp.json()
-        return righe[0] if isinstance(righe, list) and righe else righe
+        return _prima_riga(risp)
 
     def aggiorna_pagina(self, pagina_id: int, **campi: Any) -> dict[str, Any]:
-        payload = {k: _serializza_valore(v) for k, v in campi.items()}
-        risp = self._esegui(
-            "PATCH",
-            f"/rest/v1/pagine?id=eq.{pagina_id}",
-            json=payload,
-            headers={"Prefer": "return=representation"},
-        )
-        righe = risp.json()
-        return righe[0] if isinstance(righe, list) and righe else righe
+        return _prima_riga(self._aggiorna("pagine", {"id": f"eq.{pagina_id}"}, campi))
 
     def ottieni_pagine_volantino(self, volantino_id: int) -> list[dict[str, Any]]:
         risp = self._esegui(
@@ -223,8 +229,7 @@ class SupabaseClient:
             "/rest/v1/pagine",
             params={"volantino_id": f"eq.{volantino_id}", "order": "numero.asc"},
         )
-        dati = risp.json()
-        return dati if isinstance(dati, list) else []
+        return risp.json()
 
     # ------------------------------------------------------------------
     # Tabella `righe_estratte`
@@ -258,9 +263,18 @@ class SupabaseClient:
             "stato": rv.stato,
         }
 
-    def inserisci_righe_estratte(
+    def sostituisci_righe_estratte(
         self, pagina_id: int, righe: list[RigaVerificata]
     ) -> list[dict[str, Any]]:
+        """Salva le righe lette da una pagina al posto di quelle di una lettura precedente.
+
+        Le righe già revisionate da una persona (approvate o scartate) non si toccano.
+        """
+        self._esegui(
+            "DELETE",
+            "/rest/v1/righe_estratte",
+            params={"pagina_id": f"eq.{pagina_id}", "stato": "in.(da_controllare,da_rivedere)"},
+        )
         if not righe:
             return []
         payload = [self.riga_verificata_a_record(pagina_id, rv) for rv in righe]
@@ -270,5 +284,4 @@ class SupabaseClient:
             json=payload,
             headers={"Prefer": "return=representation"},
         )
-        dati = risp.json()
-        return dati if isinstance(dati, list) else []
+        return risp.json()

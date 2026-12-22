@@ -4,8 +4,17 @@ from __future__ import annotations
 
 from typing import Any
 
-from .base import ErroreEstrattore, EstrattorePagina, PROMPT_SISTEMA_VOLANTINO, parsa_righe_json
-from .mineru import EstrattoreMinerU, estrai_righe_da_markdown, estrai_testo_da_mineru_json
+from .base import (
+    PROMPT_SISTEMA_VOLANTINO,
+    ErroreEstrattore,
+    EstrattorePagina,
+    parsa_righe_json,
+)
+from .mineru import (
+    EstrattoreMinerU,
+    estrai_righe_da_markdown,
+    estrai_testo_da_mineru_json,
+)
 from .openai_compat import PRESET_PROVIDER, EstrattoreOpenAICompat
 
 REGISTRO_ESTRATTORI: dict[str, type[Any]] = {

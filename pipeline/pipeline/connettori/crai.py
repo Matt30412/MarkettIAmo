@@ -12,10 +12,9 @@ Da fare: leggere le date di validità (non sono nella pagina: vanno prese dal PD
 
 from __future__ import annotations
 
-from html.parser import HTMLParser
-
 from ..modelli import VolantinoScoperto
-from .base import Connettore, NegozioCatena
+from .base import NegozioCatena
+from .pagina_ufficiale import ConnettorePaginaVolantini, volantini_da_html
 
 BASE = "https://crai.it"
 API_NEGOZI = f"{BASE}/api/store-locator/all?filters=[]"
@@ -42,61 +41,26 @@ def negozi_da_json(dati: dict) -> list[NegozioCatena]:
     return negozi
 
 
-class _LinkVolantino(HTMLParser):
-    """Trova i link "Leggi il volantino" e il testo che li precede (il titolo dell'offerta)."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.trovati: list[tuple[str, str | None]] = []
-        self._href: str | None = None
-        self._testo_link: list[str] = []
-        self._ultimo_testo: str | None = None
-
-    def handle_starttag(self, tag, attrs):
-        if tag == "a":
-            self._href = dict(attrs).get("href")
-            self._testo_link = []
-
-    def handle_endtag(self, tag):
-        if tag == "a" and self._href is not None:
-            testo = " ".join(self._testo_link).strip().lower()
-            if "leggi il volantino" in testo and self._href.lower().endswith(".pdf"):
-                self.trovati.append((self._href, self._ultimo_testo))
-            self._href = None
-
-    def handle_data(self, data):
-        testo = data.strip()
-        if not testo:
-            return
-        if self._href is not None:
-            self._testo_link.append(testo)
-        else:
-            self._ultimo_testo = testo
-
-
 def volantini_da_pagina(html: str, url_pagina: str) -> list[VolantinoScoperto]:
-    parser = _LinkVolantino()
-    parser.feed(html)
-    visti, risultato = set(), []
-    for href, titolo in parser.trovati:
-        if href in visti:
-            continue
-        visti.add(href)
-        risultato.append(
-            VolantinoScoperto(
-                catena_id="crai",
-                titolo=titolo,
-                url_fonte=url_pagina,  # nell'app si linka la pagina ufficiale del negozio
-                url_pdf=href,
-                zona=url_pagina.rsplit("/", 1)[-1],  # volantino per singolo negozio
-            )
-        )
-    return risultato
+    return volantini_da_html(
+        html,
+        url_pagina,
+        catena_id=ConnettoreCrai.catena_id,
+        zona=_slug(url_pagina),
+        host_ammessi=ConnettoreCrai.host_ammessi,
+        testo_link_richiesto=ConnettoreCrai.testo_link_richiesto,
+    )
 
 
-class ConnettoreCrai(Connettore):
+def _slug(url_pagina: str) -> str:
+    return url_pagina.rstrip("/").rsplit("/", 1)[-1]
+
+
+class ConnettoreCrai(ConnettorePaginaVolantini):
     catena_id = "crai"
     host_ammessi = frozenset({"crai.it", "strapi.crai.it"})
+    # La pagina del negozio linka anche altri PDF (codice etico...): vale solo questo link.
+    testo_link_richiesto = "leggi il volantino"
     stato_verifica = "verificato"
     termini_letti_il = None  # TODO: leggere i termini d'uso di crai.it prima di andare in produzione
     note_fonte = (
@@ -107,9 +71,5 @@ class ConnettoreCrai(Connettore):
     def negozi(self) -> list[NegozioCatena]:
         return negozi_da_json(self.get(API_NEGOZI).json())
 
-    def scopri(self, negozi: list[NegozioCatena]) -> list[VolantinoScoperto]:
-        volantini: list[VolantinoScoperto] = []
-        for n in negozi:
-            if n.url_pagina:
-                volantini += volantini_da_pagina(self.get(n.url_pagina).text, n.url_pagina)
-        return volantini
+    def pagine_da_leggere(self, negozi: list[NegozioCatena]) -> dict[str, str]:
+        return {_slug(n.url_pagina): n.url_pagina for n in negozi if n.url_pagina}

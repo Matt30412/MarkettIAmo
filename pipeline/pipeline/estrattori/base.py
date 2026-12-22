@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -11,6 +12,8 @@ from typing import Any, Protocol, runtime_checkable
 from pydantic import ValidationError
 
 from ..modelli import PaginaRenderizzata, RigaLetta, RisultatoEstrazione
+
+log = logging.getLogger(__name__)
 
 PROMPT_SISTEMA_VOLANTINO = """Sei un sistema specializzato nell'estrazione strutturata di offerte da volantini di supermercati italiani.
 Restituisci ESCLUSIVAMENTE un array JSON valido (senza testo aggiuntivo, senza commenti, senza markdown se non richiesto).
@@ -38,7 +41,7 @@ Regole:
 """
 
 _RE_FENCE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
-_RE_VALUTA = re.compile(r"(?:€|eur|euro)\s*", re.IGNORECASE)
+_RE_NUMERO = re.compile(r"-?\d+(?:[.,]\d+)*")
 _RE_PERCENTUALE = re.compile(r"^\s*(\d+(?:[.,]\d+)?)\s*%\s*$")
 
 
@@ -54,6 +57,8 @@ class EstrattorePagina(Protocol):
     modello: str
 
     def estrai(self, pagina: PaginaRenderizzata) -> RisultatoEstrazione: ...
+
+    def close(self) -> None: ...
 
 
 def costruisci_prompt_pagina(pagina: PaginaRenderizzata) -> str:
@@ -81,8 +86,6 @@ def _pulisci_code_fences(testo: str) -> str:
 
 def _estrai_blocco_json(testo: str) -> Any:
     pulito = _pulisci_code_fences(testo)
-    if not pulito:
-        return []
     try:
         return json.loads(pulito)
     except json.JSONDecodeError:
@@ -101,35 +104,26 @@ def _estrai_blocco_json(testo: str) -> Any:
     raise ValueError("Impossibile decodificare JSON valido dalla risposta del modello")
 
 
-def _parsa_decimale(valore: Any) -> Decimal | None:
-    if valore is None or isinstance(valore, bool):
+def parsa_decimale(valore: Any) -> Decimal | None:
+    """Prezzo positivo da un numero o da un testo italiano o inglese ("1,29 €", "1.299,50", "1,299.50").
+
+    Nel testo ci deve essere UN solo numero: "2 x 1,50" o "1,29 €/500 g" sono ambigui e danno None,
+    invece di un prezzo inventato incollando le cifre.
+    """
+    if isinstance(valore, bool) or not isinstance(valore, (int, float, str, Decimal)):
         return None
-    if isinstance(valore, Decimal):
-        return valore if valore.is_finite() and valore > 0 else None
-    if isinstance(valore, (int, float)):
-        try:
-            d = Decimal(str(valore))
-        except InvalidOperation:
+    testo = str(valore)
+    if isinstance(valore, str):
+        numeri = _RE_NUMERO.findall(testo)
+        if len(numeri) != 1:
             return None
-        return d if d.is_finite() and d > 0 else None
-    if not isinstance(valore, str):
-        return None
-
-    s = _RE_VALUTA.sub("", valore.replace("\xa0", " ")).strip()
-    # Gestione formati italiani ed anglosassoni: "1,29", "1.299,50", "1,299.50", "1.29"
-    s = re.sub(r"[^\d,.-]", "", s)
-    if not s or s in {"-", ".", ","}:
-        return None
-    if "," in s and "." in s:
-        if s.rfind(",") > s.rfind("."):
-            s = s.replace(".", "").replace(",", ".")
-        else:
-            s = s.replace(",", "")
-    elif "," in s:
-        s = s.replace(",", ".")
-
+        testo = numeri[0]
+        if "," in testo and "." in testo:
+            migliaia = "." if testo.rfind(",") > testo.rfind(".") else ","
+            testo = testo.replace(migliaia, "")
+        testo = testo.replace(",", ".")
     try:
-        d = Decimal(s)
+        d = Decimal(testo)
     except InvalidOperation:
         return None
     return d if d.is_finite() and d > 0 else None
@@ -165,8 +159,8 @@ def _parsa_riquadro(valore: Any) -> list[int] | None:
     if not isinstance(valore, (list, tuple)) or len(valore) != 4:
         return None
     try:
-        return [int(round(float(x))) for x in valore]
-    except (TypeError, ValueError):
+        return [round(float(x)) for x in valore]
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -195,7 +189,7 @@ def _normalizza_elemento_grezzo(item: dict[str, Any]) -> RigaLetta | None:
     if not isinstance(nome_raw, str) or not nome_raw.strip():
         return None
 
-    prezzo = _parsa_decimale(item.get("prezzo"))
+    prezzo = parsa_decimale(item.get("prezzo"))
     if prezzo is None:
         return None
 
@@ -212,8 +206,8 @@ def _normalizza_elemento_grezzo(item: dict[str, Any]) -> RigaLetta | None:
             marca=_str_opzionale("marca"),
             formato=_str_opzionale("formato"),
             prezzo=prezzo,
-            prezzo_prima=_parsa_decimale(item.get("prezzo_prima")),
-            prezzo_unitario=_parsa_decimale(item.get("prezzo_unitario")),
+            prezzo_prima=parsa_decimale(item.get("prezzo_prima")),
+            prezzo_unitario=parsa_decimale(item.get("prezzo_unitario")),
             solo_con_carta=_parsa_bool(item.get("solo_con_carta")),
             condizioni=_str_opzionale("condizioni"),
             valido_dal=_parsa_data(item.get("valido_dal")),
@@ -229,12 +223,10 @@ def _normalizza_elemento_grezzo(item: dict[str, Any]) -> RigaLetta | None:
 def parsa_righe_json(testo: str) -> tuple[list[RigaLetta], list[dict[str, Any]]]:
     """Parsa la risposta testuale di un LLM in `(righe_valide, elementi_grezzi)`.
 
-    Scarta singole righe malformate senza far fallire l'intera pagina.
+    Scarta singole righe malformate senza far fallire l'intera pagina. Se però la risposta non è
+    JSON solleva ValueError: "non ho capito" non deve sembrare "pagina senza offerte".
     """
-    try:
-        dati = _estrai_blocco_json(testo)
-    except ValueError:
-        return [], []
+    dati = _estrai_blocco_json(testo)
 
     if isinstance(dati, dict):
         for chiave in ("righe", "offerte", "items", "products", "data"):
@@ -242,10 +234,11 @@ def parsa_righe_json(testo: str) -> tuple[list[RigaLetta], list[dict[str, Any]]]
                 dati = dati[chiave]
                 break
         else:
-            dati = [dati] if ("nome" in dati and "prezzo" in dati) else []
-
+            if "nome" not in dati:
+                raise ValueError("Il JSON del modello non contiene un elenco di offerte")
+            dati = [dati]
     if not isinstance(dati, list):
-        return [], []
+        raise ValueError("Il JSON del modello non è un elenco di offerte")
 
     righe: list[RigaLetta] = []
     grezzi: list[dict[str, Any]] = []
@@ -256,4 +249,6 @@ def parsa_righe_json(testo: str) -> tuple[list[RigaLetta], list[dict[str, Any]]]
         riga = _normalizza_elemento_grezzo(elem)
         if riga is not None:
             righe.append(riga)
+    if len(righe) < len(grezzi):
+        log.warning("%d offerte su %d scartate: nome o prezzo non leggibili", len(grezzi) - len(righe), len(grezzi))
     return righe, grezzi
