@@ -310,3 +310,23 @@ describe('parseCsvOfferte', () => {
     assert.throws(() => parseCsvOfferte('negozio_id,descrizione\n5'), /colonne/i);
   });
 });
+
+describe('valori che il database rifiuterebbe', () => {
+  const base = {
+    negozio_id: 5, descrizione: 'Pasta', prezzo: 1, valida_dal: '2026-12-14', valida_al: '2026-12-21',
+    url_fonte: 'https://example.org/x',
+  };
+  const esito = (campi) => validaOffertaPartner({ ...base, ...campi }, [5]);
+  it('li scarta prima, riga per riga', () => {
+    for (const campi of [
+      { prezzo: 1.299 }, { prezzo: 1e9 }, { prezzo: 1, prezzo_prima: 1e9 }, { prodotto_id: 1e300 },
+      { valida_dal: '0000-01-01' }, { descrizione: 'x'.repeat(501) }, { marca: 5 },
+      { url_fonte: 'https://example.org/\u0000' },
+    ]) {
+      assert.equal(esito(campi).ok, false, JSON.stringify(campi));
+    }
+  });
+  it('toglie i caratteri di controllo dai testi', () => {
+    assert.equal(esito({ descrizione: 'Pasta\u0000di\nsemola' }).offerta.descrizione, 'Pasta di semola');
+  });
+});

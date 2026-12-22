@@ -128,75 +128,7 @@ alter table public.invii_partner
     foreign key (offerta_id) references public.offerte(id) on delete set null;
 
 -- ---------------------------------------------------------------------------
--- 4. Aggiornamento pacchetto_zona per offerte per negozio + origine
--- ---------------------------------------------------------------------------
-
-create or replace function public.pacchetto_zona(
-  lat double precision, lng double precision, raggio_km int default 10
-) returns jsonb
-  language sql stable set search_path = public as $$
-  with punto as (
-    -- posizione arrotondata (~100 m): non serve più precisione e non viene salvata
-    select st_setsrid(st_makepoint(round(lng::numeric, 3), round(lat::numeric, 3)), 4326)::geography as g
-  ),
-  vicini as (
-    select n.*, st_distance(n.posizione, p.g) / 1000.0 as distanza_km
-    from negozi n, punto p
-    where n.attivo and st_dwithin(n.posizione, p.g, least(greatest(raggio_km, 1), 25) * 1000)
-  ),
-  valide as (
-    select o.* from offerte o
-    where not o.nascosta and current_date between o.valida_dal and o.valida_al
-      and (
-        (o.negozio_id is not null and exists (
-          select 1 from vicini v where v.id = o.negozio_id
-        ))
-        or
-        (o.negozio_id is null and exists (
-          select 1 from vicini v
-          where v.catena_id = o.catena_id
-            and (o.zona_volantino_id is null or v.zona_volantino_id = o.zona_volantino_id)
-        ))
-      )
-  )
-  select jsonb_build_object(
-    'versione', versione_dati(),
-    'generato_il', now(),
-    'disclaimer', disclaimer_corrente(),
-    'negozi', coalesce((
-      select jsonb_agg(jsonb_build_object(
-        'id', v.id, 'catena_id', v.catena_id, 'nome', v.nome, 'indirizzo', v.indirizzo,
-        'comune', v.comune, 'zona_volantino_id', v.zona_volantino_id,
-        'lat', st_y(v.posizione::geometry), 'lng', st_x(v.posizione::geometry),
-        'distanza_km', round(v.distanza_km::numeric, 2)
-      ) order by v.distanza_km) from vicini v), '[]'::jsonb),
-    'catene', coalesce((
-      select jsonb_agg(jsonb_build_object('id', c.id, 'nome', c.nome) order by c.nome)
-      from catene c where c.id in (select catena_id from vicini)), '[]'::jsonb),
-    'offerte', coalesce((
-      select jsonb_agg(jsonb_build_object(
-        'id', o.id, 'prodotto_id', o.prodotto_id, 'catena_id', o.catena_id,
-        'zona_volantino_id', o.zona_volantino_id, 'negozio_id', o.negozio_id,
-        'origine', o.origine, 'descrizione', o.descrizione,
-        'prezzo', o.prezzo, 'prezzo_prima', o.prezzo_prima, 'solo_con_carta', o.solo_con_carta,
-        'condizioni', o.condizioni, 'valida_dal', o.valida_dal, 'valida_al', o.valida_al,
-        'url_fonte', o.url_fonte, 'pagina_volantino', o.pagina_volantino,
-        'segnala_errore', jsonb_build_object('rpc', 'segnala_errore', 'offerta_id', o.id)
-      ) order by o.catena_id, o.prezzo) from valide o), '[]'::jsonb),
-    'prodotti', coalesce((
-      select jsonb_agg(jsonb_build_object(
-        'id', p.id, 'gruppo_id', p.gruppo_id, 'marca', p.marca, 'nome', p.nome,
-        'quantita', p.quantita, 'formato', p.formato))
-      from prodotti p where p.id in (select prodotto_id from valide)), '[]'::jsonb),
-    'gruppi', coalesce((
-      select jsonb_agg(jsonb_build_object('id', g.id, 'nome', g.nome, 'unita', g.unita))
-      from gruppi g where g.id in (
-        select p.gruppo_id from prodotti p where p.id in (select prodotto_id from valide))), '[]'::jsonb)
-  );
-$$;
-
--- ---------------------------------------------------------------------------
--- 5. RPC per Onboarding, Verifica Partner, Chiavi API e Revisione Admin
+-- 4. RPC per Onboarding, Verifica Partner, Chiavi API e Revisione Admin
 -- ---------------------------------------------------------------------------
 
 -- Un supermercato richiede l'accesso alle API partner indicando i propri punti vendita.
@@ -214,14 +146,18 @@ create or replace function public.richiedi_accesso_partner(
   language plpgsql security definer set search_path = public as $$
 declare
   v_partner_id bigint;
-  v_codice text;
-  v_nid bigint;
+  -- gen_random_uuid è casuale in senso crittografico: il codice non si può indovinare.
+  v_codice text := 'SMK-VERIFY-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12));
+  v_mancante bigint;
 begin
-  if p_negozi_ids is null or coalesce(array_length(p_negozi_ids, 1), 0) = 0 then
-    raise exception 'Indicare almeno un negozio da associare' using errcode = '22023';
+  if coalesce(cardinality(p_negozi_ids), 0) not between 1 and 500 then
+    raise exception 'Indicare da 1 a 500 negozi da associare' using errcode = '22023';
   end if;
-
-  v_codice := 'SMK-VERIFY-' || upper(substr(md5(random()::text || clock_timestamp()::text), 1, 10));
+  select x into v_mancante from unnest(p_negozi_ids) x
+   where not exists (select 1 from public.negozi n where n.id = x) limit 1;
+  if found then
+    raise exception 'Negozio % non trovato', v_mancante using errcode = 'P0002';
+  end if;
 
   insert into public.partner_supermercati (
     ragione_sociale, partita_iva, email_aziendale, pec, sito_web, telefono, catena_id, codice_verifica
@@ -231,14 +167,8 @@ begin
     nullif(trim(p_catena_id), ''), v_codice
   ) returning id into v_partner_id;
 
-  foreach v_nid in array p_negozi_ids loop
-    if not exists (select 1 from public.negozi where id = v_nid) then
-      raise exception 'Negozio % non trovato', v_nid using errcode = 'P0002';
-    end if;
-    insert into public.partner_negozi (partner_id, negozio_id, approvato)
-    values (v_partner_id, v_nid, false)
-    on conflict (partner_id, negozio_id) do nothing;
-  end loop;
+  insert into public.partner_negozi (partner_id, negozio_id)
+  select distinct v_partner_id, x from unnest(p_negozi_ids) x;
 
   return jsonb_build_object(
     'partner_id', v_partner_id,
@@ -409,13 +339,18 @@ begin
     from public.righe_estratte r
     join public.pagine pag on pag.id = r.pagina_id
     join public.volantini v on v.id = pag.volantino_id
-   where r.id = p_riga_id;
+   where r.id = p_riga_id
+     for update of r;
 
-  if v_rec is null then
+  if not found then
     raise exception 'Riga estratta % non trovata', p_riga_id using errcode = 'P0002';
   end if;
+  -- Due clic (o due amministratori) sulla stessa riga non devono pubblicare due offerte.
+  if v_rec.stato not in ('da_controllare', 'da_rivedere') then
+    raise exception 'La riga % è già stata revisionata (%)', p_riga_id, v_rec.stato using errcode = '55000';
+  end if;
 
-  v_dal := coalesce(p_valida_dal, v_rec.valido_dal, v_rec.v_dal, current_date);
+  v_dal := coalesce(p_valida_dal, v_rec.valido_dal, v_rec.v_dal, public.oggi());
   v_al := coalesce(p_valida_al, v_rec.valido_al, v_rec.v_al, v_dal + 6);
 
   update public.righe_estratte
@@ -483,10 +418,36 @@ begin
          note_revisione = nullif(trim(p_nota), ''),
          revisionata_da = auth.uid(),
          revisionata_il = now()
-   where id = p_riga_id;
+   where id = p_riga_id and stato in ('da_controllare', 'da_rivedere');
   if not found then
-    raise exception 'Riga estratta % non trovata', p_riga_id using errcode = 'P0002';
+    raise exception 'Riga estratta % non trovata o già revisionata', p_riga_id using errcode = 'P0002';
   end if;
+end $$;
+
+-- Unico punto in cui un invio del partner diventa un'offerta: lo usano sia l'approvazione
+-- dell'amministratore sia la pubblicazione diretta. Uso interno: chi chiama ha già i controlli.
+create or replace function public.pubblica_invio_partner(p_invio_id bigint, p_prodotto_id bigint)
+returns bigint
+  language plpgsql set search_path = public as $$
+declare
+  v_offerta_id bigint;
+begin
+  insert into offerte (
+    catena_id, zona_volantino_id, prodotto_id, descrizione, prezzo, prezzo_prima, solo_con_carta,
+    condizioni, valida_dal, valida_al, url_fonte, origine, partner_id, negozio_id
+  )
+  select n.catena_id, n.zona_volantino_id, p_prodotto_id, i.descrizione, i.prezzo, i.prezzo_prima,
+         i.solo_con_carta, i.condizioni, i.valida_dal, i.valida_al, i.url_fonte,
+         'partner_api', i.partner_id, i.negozio_id
+    from invii_partner i join negozi n on n.id = i.negozio_id
+   where i.id = p_invio_id
+  returning id into strict v_offerta_id;
+
+  update invii_partner
+     set stato = 'pubblicata', prodotto_id = p_prodotto_id, offerta_id = v_offerta_id,
+         revisionato_da = auth.uid(), revisionato_il = now()
+   where id = p_invio_id;
+  return v_offerta_id;
 end $$;
 
 create or replace function public.approva_invio_partner(
@@ -494,50 +455,28 @@ create or replace function public.approva_invio_partner(
 ) returns bigint
   language plpgsql security definer set search_path = public as $$
 declare
-  v_invio record;
-  v_negozio record;
-  v_prod_id bigint;
+  v_invio invii_partner;
+  v_prodotto_id bigint;
   v_offerta_id bigint;
 begin
-  if not public.e_admin() then
+  if not e_admin() then
     raise exception 'Solo gli amministratori possono approvare invii partner' using errcode = '42501';
   end if;
 
-  select * into v_invio from public.invii_partner where id = p_invio_id;
-  if v_invio is null then
+  select * into v_invio from invii_partner where id = p_invio_id for update;
+  if not found then
     raise exception 'Invio partner % non trovato', p_invio_id using errcode = 'P0002';
   end if;
-
-  v_prod_id := coalesce(p_prodotto_id, v_invio.prodotto_id);
-  if v_prod_id is null then
+  if v_invio.stato not in ('in_attesa', 'approvata') then
+    raise exception 'L''invio % è già stato revisionato (%)', p_invio_id, v_invio.stato using errcode = '55000';
+  end if;
+  v_prodotto_id := coalesce(p_prodotto_id, v_invio.prodotto_id);
+  if v_prodotto_id is null then
     raise exception 'Serve associare un prodotto del catalogo (prodotto_id) prima di pubblicare' using errcode = '22023';
   end if;
 
-  select catena_id, zona_volantino_id into v_negozio
-    from public.negozi where id = v_invio.negozio_id;
-
-  insert into public.offerte (
-    volantino_id, catena_id, zona_volantino_id, prodotto_id,
-    descrizione, prezzo, prezzo_prima, solo_con_carta, condizioni,
-    valida_dal, valida_al, url_fonte, origine, partner_id, negozio_id
-  ) values (
-    null, v_negozio.catena_id, v_negozio.zona_volantino_id, v_prod_id,
-    v_invio.descrizione, v_invio.prezzo, v_invio.prezzo_prima, v_invio.solo_con_carta,
-    v_invio.condizioni, v_invio.valida_dal, v_invio.valida_al, v_invio.url_fonte,
-    'partner_api', v_invio.partner_id, v_invio.negozio_id
-  ) returning id into v_offerta_id;
-
-  update public.invii_partner
-     set stato = 'pubblicata',
-         prodotto_id = v_prod_id,
-         offerta_id = v_offerta_id,
-         revisionato_da = auth.uid(),
-         revisionato_il = now()
-   where id = p_invio_id;
-
-  insert into public.pubblicazioni (motivo)
-  values ('invio partner #' || p_invio_id);
-
+  v_offerta_id := pubblica_invio_partner(p_invio_id, v_prodotto_id);
+  insert into pubblicazioni (motivo) values ('invio partner #' || p_invio_id);
   return v_offerta_id;
 end $$;
 
@@ -546,22 +485,120 @@ create or replace function public.rifiuta_invio_partner(
 ) returns void
   language plpgsql security definer set search_path = public as $$
 begin
-  if not public.e_admin() then
+  if not e_admin() then
     raise exception 'Solo gli amministratori possono rifiutare invii partner' using errcode = '42501';
   end if;
-  update public.invii_partner
+  update invii_partner
      set stato = 'rifiutata',
          motivo_rifiuto = nullif(trim(p_motivo), ''),
          revisionato_da = auth.uid(),
          revisionato_il = now()
-   where id = p_invio_id;
+   where id = p_invio_id and stato in ('in_attesa', 'approvata');
   if not found then
-    raise exception 'Invio partner % non trovato', p_invio_id using errcode = 'P0002';
+    raise exception 'Invio partner % non trovato o già revisionato', p_invio_id using errcode = 'P0002';
   end if;
 end $$;
 
+-- Salva (e, se il partner è abilitato, pubblica) un intero invio in UNA transazione: o va a buon
+-- fine tutto, o non resta niente. Riservata alla Edge Function, che ha già validato i campi.
+--   p_offerte: [{"riga": 1, "negozio_id": 5, "descrizione": ..., "controlli": {...}}, ...]
+-- Restituisce un esito per riga, nello stesso ordine. Rimandare un'offerta identica (es. ritentativo
+-- dopo un errore di rete) restituisce l'invio già registrato, con "gia_ricevuta": true.
+create or replace function public.registra_invii_partner(
+  p_partner_id bigint, p_chiave_api_id bigint, p_offerte jsonb
+) returns jsonb
+  language plpgsql security definer set search_path = public as $$
+declare
+  v_diretta boolean;
+  v_riga jsonb;
+  v_o invii_partner;
+  v_vecchio invii_partner;
+  v_motivo text;
+  v_offerta_id bigint;
+  v_pubblicate int := 0;
+  v_esiti jsonb := '[]';
+begin
+  -- Gli invii dello stesso partner si mettono in fila: due copie simultanee non creano doppioni.
+  perform pg_advisory_xact_lock(hashtextextended('invii_partner:' || p_partner_id, 0));
+
+  select p.livello_fiducia = 'pubblicazione_diretta' into v_diretta
+    from partner_supermercati p
+    join chiavi_api_partner c on c.partner_id = p.id
+   where p.id = p_partner_id and p.stato = 'verificato'
+     and c.id = p_chiave_api_id and c.attiva and (c.scade_il is null or c.scade_il > now());
+  if not found then
+    raise exception 'Partner o chiave API non più validi' using errcode = '42501';
+  end if;
+
+  for v_riga in select * from jsonb_array_elements(p_offerte) loop
+    v_o := jsonb_populate_record(null::invii_partner, v_riga);
+
+    if not exists (select 1 from partner_negozi pn
+                   where pn.partner_id = p_partner_id and pn.negozio_id = v_o.negozio_id and pn.approvato) then
+      v_esiti := v_esiti || jsonb_build_object('riga', v_riga -> 'riga', 'stato', 'scartata',
+        'codice', 'FORBIDDEN_STORE', 'errore', format('Negozio %s non autorizzato.', v_o.negozio_id));
+      continue;
+    end if;
+    if v_o.prodotto_id is not null and not exists (select 1 from prodotti where id = v_o.prodotto_id) then
+      v_esiti := v_esiti || jsonb_build_object('riga', v_riga -> 'riga', 'stato', 'scartata',
+        'codice', 'PRODUCT_NOT_FOUND', 'errore', format('prodotto_id %s non trovato nel catalogo.', v_o.prodotto_id));
+      continue;
+    end if;
+
+    v_motivo := case
+      when not v_diretta then 'livello_fiducia_revisione_obbligatoria'
+      when v_o.prodotto_id is null then 'prodotto_id_mancante'
+      when exists (select 1 from jsonb_each(v_o.controlli) where value = 'false') then 'controlli_falliti'
+    end;
+
+    select i.* into v_vecchio from invii_partner i
+     where i.partner_id = p_partner_id
+       and (i.stato in ('in_attesa', 'approvata') or (i.stato = 'pubblicata' and i.offerta_id is not null))
+       and i.negozio_id = v_o.negozio_id
+       and i.valida_dal = v_o.valida_dal and i.valida_al = v_o.valida_al
+       and i.prezzo = v_o.prezzo and i.descrizione = v_o.descrizione and i.url_fonte = v_o.url_fonte
+       and i.solo_con_carta = v_o.solo_con_carta
+       and (i.prezzo_prima, i.marca, i.formato, i.ean, i.condizioni)
+           is not distinct from (v_o.prezzo_prima, v_o.marca, v_o.formato, v_o.ean, v_o.condizioni)
+       -- l'amministratore può aver associato il prodotto dopo l'invio
+       and (v_o.prodotto_id is null or i.prodotto_id is not distinct from v_o.prodotto_id)
+     order by i.id desc limit 1;
+    if found then
+      v_esiti := v_esiti || (jsonb_strip_nulls(jsonb_build_object(
+        'riga', v_riga -> 'riga', 'stato', v_vecchio.stato, 'invio_id', v_vecchio.id,
+        'offerta_id', v_vecchio.offerta_id, 'gia_ricevuta', true)));
+      continue;
+    end if;
+
+    insert into invii_partner (
+      partner_id, chiave_api_id, negozio_id, prodotto_id, descrizione, marca, formato, ean, prezzo,
+      prezzo_prima, solo_con_carta, condizioni, valida_dal, valida_al, url_fonte, controlli
+    ) values (
+      p_partner_id, p_chiave_api_id, v_o.negozio_id, v_o.prodotto_id, v_o.descrizione, v_o.marca,
+      v_o.formato, v_o.ean, v_o.prezzo, v_o.prezzo_prima, v_o.solo_con_carta, v_o.condizioni,
+      v_o.valida_dal, v_o.valida_al, v_o.url_fonte, v_o.controlli
+    ) returning * into v_o;
+
+    if v_motivo is null then
+      v_offerta_id := pubblica_invio_partner(v_o.id, v_o.prodotto_id);
+      v_pubblicate := v_pubblicate + 1;
+      v_esiti := v_esiti || jsonb_build_object('riga', v_riga -> 'riga', 'stato', 'pubblicata',
+        'invio_id', v_o.id, 'offerta_id', v_offerta_id);
+    else
+      v_esiti := v_esiti || jsonb_build_object('riga', v_riga -> 'riga', 'stato', 'in_attesa',
+        'invio_id', v_o.id, 'motivo_revisione', v_motivo);
+    end if;
+  end loop;
+
+  if v_pubblicate > 0 then
+    insert into pubblicazioni (motivo)
+    values (format('partner_api #%s (%s offerte)', p_partner_id, v_pubblicate));
+  end if;
+  return v_esiti;
+end $$;
+
 -- ---------------------------------------------------------------------------
--- 6. Viste di coda per il pannello admin
+-- 5. Viste di coda per il pannello admin
 -- ---------------------------------------------------------------------------
 
 create or replace view public.coda_revisione_righe with (security_invoker = true) as
@@ -591,7 +628,7 @@ create or replace view public.coda_invii_partner with (security_invoker = true) 
    where i.stato in ('in_attesa', 'approvata');
 
 -- ---------------------------------------------------------------------------
--- 7. Sicurezza (RLS e permessi sulle funzioni)
+-- 6. Sicurezza (RLS e permessi sulle funzioni)
 -- ---------------------------------------------------------------------------
 
 alter table public.partner_supermercati enable row level security;
@@ -622,37 +659,18 @@ create policy admin_aggiornamento on public.prodotti
 create policy admin_scrittura on public.gruppi
   for insert with check (public.e_admin());
 
--- Permessi RPC
+-- Permessi RPC. Le funzioni di amministrazione controllano e_admin() al loro interno; quelle senza
+-- grant (autentica_chiave_partner, registra_invii_partner, pubblica_invio_partner) le può
+-- eseguire solo service_role, cioè la Edge Function.
 grant execute on function public.richiedi_accesso_partner(
-  text, text, text, bigint[], text, text, text, text
-) to anon, authenticated;
-
-revoke execute on function public.verifica_partner(bigint, text, text, text, text, boolean) from public, anon;
+  text, text, text, bigint[], text, text, text, text) to anon, authenticated;
 grant execute on function public.verifica_partner(bigint, text, text, text, text, boolean) to authenticated;
-
-revoke execute on function public.registra_chiave_api_partner(bigint, text, text, text, timestamptz) from public, anon;
 grant execute on function public.registra_chiave_api_partner(bigint, text, text, text, timestamptz) to authenticated;
-
-revoke execute on function public.revoca_chiave_api_partner(bigint) from public, anon;
 grant execute on function public.revoca_chiave_api_partner(bigint) to authenticated;
-
--- Solo service_role (Edge Function) può autenticare gli hash delle chiavi API.
-revoke execute on function public.autentica_chiave_partner(text) from public, anon, authenticated;
-
-revoke execute on function public.approva_riga_estratta(
-  bigint, bigint, text, numeric, numeric, boolean, text, date, date, boolean
-) from public, anon;
 grant execute on function public.approva_riga_estratta(
-  bigint, bigint, text, numeric, numeric, boolean, text, date, date, boolean
-) to authenticated;
-
-revoke execute on function public.scarta_riga_estratta(bigint, text) from public, anon;
+  bigint, bigint, text, numeric, numeric, boolean, text, date, date, boolean) to authenticated;
 grant execute on function public.scarta_riga_estratta(bigint, text) to authenticated;
-
-revoke execute on function public.approva_invio_partner(bigint, bigint) from public, anon;
 grant execute on function public.approva_invio_partner(bigint, bigint) to authenticated;
-
-revoke execute on function public.rifiuta_invio_partner(bigint, text) from public, anon;
 grant execute on function public.rifiuta_invio_partner(bigint, text) to authenticated;
 
 grant select on public.coda_revisione_righe, public.coda_invii_partner to authenticated;

@@ -14,9 +14,23 @@ create extension if not exists postgis with schema extensions;
 create extension if not exists pg_trgm with schema extensions;
 create extension if not exists unaccent with schema extensions;
 
--- Le funzioni nuove non sono eseguibili da tutti per default: ogni permesso è dato
--- esplicitamente in fondo al file (sezione "Permessi sulle funzioni").
-alter default privileges in schema public revoke execute on functions from public;
+-- Permessi: niente di implicito, così lo schema è sicuro qualunque siano i default del progetto.
+--   * funzioni: Postgres le rende eseguibili da tutti e Supabase aggiunge anon e authenticated; qui
+--     si toglie tutto e ogni migrazione concede solo quello che serve (test_permessi.sql lo verifica).
+--     La revoca da PUBLIC funziona solo senza "in schema": è un default globale di Postgres.
+--   * service_role (pipeline ed Edge Function) salta la RLS e lavora su tutte le tabelle.
+-- Le estensioni sono già state create sopra: le loro funzioni restano eseguibili.
+alter default privileges revoke execute on functions from public;
+alter default privileges in schema public revoke execute on functions from anon, authenticated;
+alter default privileges in schema public grant all on tables to service_role;
+alter default privileges in schema public grant all on sequences to service_role;
+alter default privileges in schema public grant execute on functions to service_role;
+
+-- "Oggi" per le offerte è il giorno italiano: il database lavora in UTC e fino alle 2 di notte
+-- current_date sarebbe ancora ieri.
+create or replace function public.oggi() returns date
+  language sql stable set search_path = ''
+  return (now() at time zone 'Europe/Rome')::date;
 
 -- unaccent() non è IMMUTABLE e non si può usare in un indice: serve il classico wrapper.
 create or replace function public.f_unaccent(t text) returns text
@@ -112,7 +126,7 @@ create table public.volantini (
   titolo text,
   url_fonte text not null check (url_fonte ~ '^https://'),  -- pagina ufficiale del volantino
   url_pdf text check (url_pdf is null or url_pdf ~ '^https://'),
-  hash_pdf text unique,                -- stesso PDF = stesso volantino, non si rilegge
+  hash_pdf text,                       -- stesso PDF nella stessa zona = stesso volantino (indice sotto)
   valido_dal date,
   valido_al date,
   stato public.stato_volantino not null default 'scoperto',
@@ -120,9 +134,23 @@ create table public.volantini (
   tentativi int not null default 0,
   scoperto_il timestamptz not null default now(),
   pubblicato_il timestamptz,
+  aggiornato_il timestamptz not null default now(),  -- per riprendere i volantini rimasti fermi
   check (valido_al is null or valido_dal is null or valido_al >= valido_dal)
 );
-create index on public.volantini (stato);
+create index on public.volantini (stato, aggiornato_il);
+-- Più negozi possono pubblicare lo stesso identico PDF (succede con Crai): il doppione è tale solo
+-- dentro la stessa zona, altrimenti il secondo negozio resterebbe senza offerte.
+create unique index volantini_pdf_per_zona on public.volantini (catena_id, zona_volantino_id, hash_pdf)
+  nulls not distinct where hash_pdf is not null;
+
+create or replace function public.segna_aggiornamento_volantino() returns trigger
+  language plpgsql set search_path = '' as $$
+begin
+  new.aggiornato_il := now();
+  return new;
+end $$;
+create trigger volantini_aggiornamento before update on public.volantini
+  for each row execute function public.segna_aggiornamento_volantino();
 
 create table public.pagine (
   id bigint generated always as identity primary key,
@@ -361,65 +389,6 @@ create or replace function public.versione_dati() returns bigint
   language sql stable set search_path = ''
   return coalesce((select max(id) from public.pubblicazioni), 0);
 
--- Tutto quello che serve all'app per una zona, in una chiamata. Ogni offerta include
--- url_fonte; la risposta include sempre il disclaimer. Nessun campo immagine.
-create or replace function public.pacchetto_zona(
-  lat double precision, lng double precision, raggio_km int default 10
-) returns jsonb
-  language sql stable set search_path = public, extensions as $$
-  with punto as (
-    -- posizione arrotondata (~100 m): non serve più precisione e non viene salvata
-    select st_setsrid(st_makepoint(round(lng::numeric, 3), round(lat::numeric, 3)), 4326)::geography as g
-  ),
-  vicini as (
-    select n.*, st_distance(n.posizione, p.g) / 1000.0 as distanza_km
-    from negozi n, punto p
-    where n.attivo and st_dwithin(n.posizione, p.g, least(greatest(raggio_km, 1), 25) * 1000)
-  ),
-  valide as (
-    select o.* from offerte o
-    where not o.nascosta and current_date between o.valida_dal and o.valida_al
-      and exists (
-        select 1 from vicini v
-        where v.catena_id = o.catena_id
-          and (o.zona_volantino_id is null or v.zona_volantino_id = o.zona_volantino_id)
-      )
-  )
-  select jsonb_build_object(
-    'versione', versione_dati(),
-    'generato_il', now(),
-    'disclaimer', disclaimer_corrente(),
-    'negozi', coalesce((
-      select jsonb_agg(jsonb_build_object(
-        'id', v.id, 'catena_id', v.catena_id, 'nome', v.nome, 'indirizzo', v.indirizzo,
-        'comune', v.comune, 'zona_volantino_id', v.zona_volantino_id,
-        'lat', st_y(v.posizione::geometry), 'lng', st_x(v.posizione::geometry),
-        'distanza_km', round(v.distanza_km::numeric, 2)
-      ) order by v.distanza_km) from vicini v), '[]'::jsonb),
-    'catene', coalesce((
-      select jsonb_agg(jsonb_build_object('id', c.id, 'nome', c.nome) order by c.nome)
-      from catene c where c.id in (select catena_id from vicini)), '[]'::jsonb),
-    'offerte', coalesce((
-      select jsonb_agg(jsonb_build_object(
-        'id', o.id, 'prodotto_id', o.prodotto_id, 'catena_id', o.catena_id,
-        'zona_volantino_id', o.zona_volantino_id, 'descrizione', o.descrizione,
-        'prezzo', o.prezzo, 'prezzo_prima', o.prezzo_prima, 'solo_con_carta', o.solo_con_carta,
-        'condizioni', o.condizioni, 'valida_dal', o.valida_dal, 'valida_al', o.valida_al,
-        'url_fonte', o.url_fonte, 'pagina_volantino', o.pagina_volantino,
-        'segnala_errore', jsonb_build_object('rpc', 'segnala_errore', 'offerta_id', o.id)
-      ) order by o.catena_id, o.prezzo) from valide o), '[]'::jsonb),
-    'prodotti', coalesce((
-      select jsonb_agg(jsonb_build_object(
-        'id', p.id, 'gruppo_id', p.gruppo_id, 'marca', p.marca, 'nome', p.nome,
-        'quantita', p.quantita, 'formato', p.formato))
-      from prodotti p where p.id in (select prodotto_id from valide)), '[]'::jsonb),
-    'gruppi', coalesce((
-      select jsonb_agg(jsonb_build_object('id', g.id, 'nome', g.nome, 'unita', g.unita))
-      from gruppi g where g.id in (
-        select p.gruppo_id from prodotti p where p.id in (select prodotto_id from valide))), '[]'::jsonb)
-  );
-$$;
-
 -- "Segnala errore": crea la segnalazione dell'utente corrente.
 create or replace function public.segnala_errore(
   p_offerta_id bigint, p_motivo text, p_nota text default null, p_prezzo_visto numeric default null
@@ -532,15 +501,25 @@ create policy proprie_insert on public.segnalazioni for insert
 -- Lista: solo la propria.
 create policy proprie on public.voci_lista for all using (utente_id = auth.uid()) with check (utente_id = auth.uid());
 
--- Permessi sulle funzioni: prima si toglie tutto (anche i grant automatici di Supabase verso
--- anon e authenticated), poi si dà solo quello che serve. Le funzioni dei trigger non
--- hanno bisogno di permessi per chi inserisce.
-revoke execute on all functions in schema public from public, anon, authenticated;
+-- Permessi sulle tabelle: espliciti, perché non tutti i progetti Supabase li danno in automatico.
+-- Chi vede quali righe lo decidono comunque le policy qui sopra.
+grant select on
+  public.catene, public.zone_volantino, public.negozi, public.gruppi, public.prodotti,
+  public.pubblicazioni, public.testi_legali, public.offerte
+to anon, authenticated;
+grant select, insert, update, delete on
+  public.volantini, public.pagine, public.righe_estratte, public.alias_prodotto, public.voci_lista
+to authenticated;
+grant update on public.offerte to authenticated;
+grant select on public.registro_offerte, public.coda_segnalazioni to authenticated;
+grant select, insert on public.accettazioni_disclaimer, public.segnalazioni to authenticated;
+
+-- Permessi sulle funzioni (i trigger non ne hanno bisogno).
 -- e_admin e f_unaccent sono usate dentro le policy e negli indici: devono essere eseguibili.
 grant execute on function public.e_admin() to anon, authenticated;
 grant execute on function public.f_unaccent(text) to anon, authenticated;
-grant execute on function public.risolvi_segnalazione(bigint, text, text) to authenticated;
-grant execute on function public.pacchetto_zona(double precision, double precision, int) to anon, authenticated;
-grant execute on function public.segnala_errore(bigint, text, text, numeric) to authenticated;
+grant execute on function public.oggi() to anon, authenticated;
 grant execute on function public.versione_dati() to anon, authenticated;
 grant execute on function public.disclaimer_corrente() to anon, authenticated;
+grant execute on function public.segnala_errore(bigint, text, text, numeric) to authenticated;
+grant execute on function public.risolvi_segnalazione(bigint, text, text) to authenticated;

@@ -158,7 +158,7 @@ def _scarica_volantino(
             vol_id, da=Stato.SCOPERTO, a=Stato.SCARICATO, hash_pdf=hash_pdf, errore=None
         )
     except ConflittoSupabase as exc:
-        raise ConflittoSupabase("PDF identico a quello di un altro volantino già registrato") from exc
+        raise ConflittoSupabase("PDF identico a quello di un altro volantino già registrato per la stessa zona") from exc
     if not preso:
         return False
 

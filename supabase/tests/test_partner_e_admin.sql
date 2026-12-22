@@ -27,14 +27,10 @@ begin
   if coalesce(v_res ->> 'codice_verifica', '') not like 'SMK-VERIFY-%' then
     raise exception 'FALLITO: codice verifica mancante %', v_res;
   end if;
-  if (select count(*) from public.partner_supermercati) <> 0 then
-    raise exception 'FALLITO: anon legge partner_supermercati';
-  end if;
-  if (select count(*) from public.chiavi_api_partner) <> 0 then
-    raise exception 'FALLITO: anon legge chiavi_api_partner';
-  end if;
-  if (select count(*) from public.invii_partner) <> 0 then
-    raise exception 'FALLITO: anon legge invii_partner';
+  if has_table_privilege('anon', 'public.partner_supermercati', 'select')
+     or has_table_privilege('anon', 'public.chiavi_api_partner', 'select')
+     or has_table_privilege('anon', 'public.invii_partner', 'select') then
+    raise exception 'FALLITO: anon legge le tabelle dei partner';
   end if;
   raise notice 'OK P1: richiesta partner creata in stato in_attesa e tabelle isolate da anon';
 end $$;
@@ -113,6 +109,7 @@ end $$;
 reset role;
 
 -- 4. Service role può autenticare la chiave e verificare i negozi autorizzati.
+set role service_role;
 do $$
 declare v_auth jsonb;
 begin
@@ -122,6 +119,7 @@ begin
   end if;
   raise notice 'OK P4: autentica_chiave_partner restituisce negozi autorizzati %', v_auth -> 'negozi_autorizzati';
 end $$;
+reset role;
 
 -- 5. Anonimo vede l'offerta pubblicata dal partner in pacchetto_zona con origine='partner_api'.
 set role anon;

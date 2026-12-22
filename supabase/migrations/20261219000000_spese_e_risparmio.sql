@@ -55,10 +55,13 @@ create index on public.righe_spesa (spesa_id);
 
 -- Un'offerta vale in un negozio se è diretta per quel negozio (partner) oppure è della sua catena
 -- e della sua zona volantino (o di tutta la catena). Stessa regola di `offertaValidaPerNegozio`.
+-- Decisione di prodotto (M, 2026-12-19): le offerte solo con carta fedeltà non valgono in nessun
+-- negozio. Restano nel database per la revisione, ma l'app non le vede, registra_spesa le rifiuta e
+-- il prezzo di zona non le conta. È l'unico punto del database dove sta questa regola.
 create or replace function public.offerta_valida_in_negozio(o public.offerte, n public.negozi)
 returns boolean
   language sql immutable parallel safe
-  return case
+  return not o.solo_con_carta and case
     when o.negozio_id is not null then o.negozio_id = n.id
     else o.catena_id = n.catena_id
          and (o.zona_volantino_id is null or o.zona_volantino_id = n.zona_volantino_id)
@@ -68,9 +71,9 @@ returns boolean
 -- p_negozio_id: il negozio dove si compra; se manca si usa il negozio diretto dell'offerta o,
 -- per le offerte di catena, il primo negozio compatibile (va bene solo in un'area piccola).
 create or replace function public.prezzo_riferimento(
-  p_offerta_id bigint, p_giorno date default current_date, p_negozio_id bigint default null
+  p_offerta_id bigint, p_giorno date default public.oggi(), p_negozio_id bigint default null
 ) returns table (valore numeric, fonte text)
-  language sql stable set search_path = public as $$
+  language sql stable set search_path = public, extensions as $$
   with scelta as (
     select o.prezzo_prima, o.prodotto_id, n.posizione
     from offerte o
@@ -132,6 +135,10 @@ begin
     raise exception 'Serve un accesso (anche anonimo) per registrare una spesa' using errcode = '28000';
   end if;
 
+  -- Le registrazioni dello stesso utente si mettono in fila: due invii simultanei della stessa spesa
+  -- non danno errore né doppioni, e il limite giornaliero non si aggira.
+  perform pg_advisory_xact_lock(hashtextextended('spese:' || v_utente, 0));
+
   if p_id_client is not null then
     select id into v_esistente from spese where utente_id = v_utente and id_client = p_id_client;
     if v_esistente is not null then
@@ -139,7 +146,7 @@ begin
     end if;
   end if;
 
-  if p_registrata_il > now() + interval '5 minutes' or p_registrata_il < now() - interval '7 days' then
+  if p_registrata_il is null or p_registrata_il > now() + interval '5 minutes' or p_registrata_il < now() - interval '7 days' then
     raise exception 'Data della spesa non valida' using errcode = '22023';
   end if;
   if jsonb_typeof(p_righe) is distinct from 'array'
@@ -225,7 +232,7 @@ $$;
 create or replace function public.riepilogo_risparmio(p_mese date default null) returns jsonb
   language sql stable security invoker set search_path = public as $$
   with mese as (
-    select date_trunc('month', coalesce(p_mese, (now() at time zone 'Europe/Rome')::date))::date as inizio
+    select date_trunc('month', coalesce(p_mese, oggi()))::date as inizio
   ),
   mie as (
     select s.*, (s.registrata_il at time zone 'Europe/Rome')::date as giorno
@@ -260,10 +267,9 @@ create policy proprie on public.righe_spesa for select
 grant select, delete on public.spese to authenticated;
 grant select on public.righe_spesa to authenticated;
 
-revoke execute on function public.registra_spesa(bigint, jsonb, timestamptz, text) from public, anon;
+-- riepilogo_spesa resta interna: la chiama solo registra_spesa.
 grant execute on function public.registra_spesa(bigint, jsonb, timestamptz, text) to authenticated;
-revoke execute on function public.riepilogo_spesa(bigint) from public, anon, authenticated;
-revoke execute on function public.riepilogo_risparmio(date) from public, anon;
 grant execute on function public.riepilogo_risparmio(date) to authenticated;
--- prezzo_riferimento legge solo offerte pubbliche: utile anche all'app e al pannello.
+-- Leggono solo offerte pubbliche: utili anche all'app e al pannello.
+grant execute on function public.offerta_valida_in_negozio(public.offerte, public.negozi) to anon, authenticated;
 grant execute on function public.prezzo_riferimento(bigint, date, bigint) to anon, authenticated;

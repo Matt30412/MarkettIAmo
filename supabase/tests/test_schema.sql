@@ -1,8 +1,5 @@
 -- Test dei requisiti fissi. Eseguire con: supabase/tests/esegui_test.sh
 \set ON_ERROR_STOP on
-grant select on all tables in schema public to anon, authenticated;
-grant insert on public.segnalazioni, public.accettazioni_disclaimer, public.voci_lista to authenticated;
-grant usage on all sequences in schema public to authenticated;
 
 -- Dati di prova (come service role, che salta la RLS)
 insert into public.volantini (catena_id, titolo, url_fonte, valido_dal, valido_al, stato)
@@ -65,7 +62,9 @@ do $$ begin
   begin perform public.segnala_errore(1, 'prezzo'); raise exception 'FALLITO: segnalazione senza utente';
   exception when insufficient_privilege or invalid_authorization_specification then
     raise notice 'OK 4: serve un utente per segnalare'; end;
-  if (select count(*) from public.volantini) <> 0 then raise exception 'FALLITO: staging visibile ad anon'; end if;
+  begin
+    if exists (select 1 from public.volantini) then raise exception 'FALLITO: staging visibile ad anon'; end if;
+  exception when insufficient_privilege then null; end;
   raise notice 'OK 4b: staging non visibile al pubblico';
 end $$;
 reset role;

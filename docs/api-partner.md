@@ -91,7 +91,7 @@ curl -sS -X POST "https://<PROJECT_REF>.supabase.co/functions/v1/partner-offerte
 {
   "partner_id": 12,
   "stato": "in_attesa",
-  "codice_verifica": "SMK-VERIFY-4A9F1C2B8E",
+  "codice_verifica": "SMK-VERIFY-4A9F1C2B8E07",
   "messaggio": "Richiesta registrata. Il team SuperMarkettiamo verificherà P.IVA, PEC/dominio e titolarità dei punti vendita."
 }
 ```
@@ -155,7 +155,7 @@ Invia una singola offerta o un batch fino a **500 offerte** per richiesta, in **
 | --- | --- | --- | --- |
 | `negozio_id` | integer | Sì | Deve appartenere ai `negozi_autorizzati` del partner |
 | `descrizione` | string | Sì | Testo mostrato in app (non vuoto) |
-| `prezzo` | number | Sì | Numero `> 0` (in CSV ammessa la virgola italiana es. `"1,29"`) |
+| `prezzo` | number | Sì | Numero `> 0`, massimo 2 decimali (in CSV ammessa la virgola italiana es. `"1,29"`) |
 | `valida_dal` | string | Sì | Data ISO `YYYY-MM-DD` |
 | `valida_al` | string | Sì | Data ISO `YYYY-MM-DD` (`>= valida_dal`) |
 | `url_fonte` | string | Sì | URL pubblico ufficiale `https://...` |
@@ -175,6 +175,10 @@ Per ogni offerta valida vengono calcolati:
 - `date_valide`: `true` se la durata tra `valida_dal` e `valida_al` non supera `60` giorni.
 
 Se il partner ha `livello_fiducia = "pubblicazione_diretta"`, la riga specifica un `prodotto_id` esistente in catalogo e nessun controllo è `false`, l'offerta viene pubblicata subito in `public.offerte` (`origine = 'partner_api'`, `volantino_id = null`), viene registrata una riga in `public.pubblicazioni` e l'invio passa a `stato = "pubblicata"`. In tutti gli altri casi l'invio resta in `stato = "in_attesa"` per la revisione admin.
+
+#### Ritentativi
+
+Ogni richiesta è registrata per intero o per niente. Se la risposta non arriva (rete, timeout, `500`) si può rimandare **la stessa richiesta**: le offerte identiche già ricevute non vengono duplicate e tornano con `"gia_ricevuta": true` e lo stato attuale.
 
 #### Esempio `curl` — JSON (singola offerta o batch `{ "offerte": [...] }`)
 
@@ -253,7 +257,8 @@ Se `accettate === 0`, l'endpoint restituisce comunque lo stesso JSON riepilogati
 | `400` | `INVALID_CSV` | CSV malformato (virgolette non chiuse o numero colonne errato) |
 | `400` | `EMPTY_BATCH` | Nessuna offerta presente nel payload |
 | `400` | `BATCH_TOO_LARGE` | Superato il limite massimo di 500 offerte per invio |
-| `400` | `INVALID_REFERENCE` | `catena_id` o riferimento non valido |
+| `400` | `INVALID_REFERENCE` | `catena_id` non corrisponde a un'insegna conosciuta |
+| `413` | `PAYLOAD_TOO_LARGE` | Corpo della richiesta oltre 2 MB |
 | `401` | `UNAUTHORIZED` | Header `Authorization: Bearer smk_...` assente, chiave revocata/scaduta o partner non verificato |
 | `403` | `FORBIDDEN_STORE` | `negozio_id` non presente tra i punti vendita autorizzati per la chiave |
 | `404` | `STORE_NOT_FOUND` | Uno o più `negozi_ids` indicati in `/richiesta` non esistono |
@@ -263,4 +268,4 @@ Se `accettate === 0`, l'endpoint restituisce comunque lo stesso JSON riepilogati
 | `415` | `UNSUPPORTED_MEDIA_TYPE` | `Content-Type` diverso da `application/json` o `text/csv` |
 | `422` | `IMAGE_FIELDS_FORBIDDEN` | Presente un campo immagine vietato (`immagine`, `image`, `foto`, `logo`, `img`, `thumb`, `image_url`, `immagine_url`) |
 | `422` | `PRODUCT_NOT_FOUND` | `prodotto_id` indicato non esistente nel catalogo |
-| `500` | `CONFIG_ERROR` / `INTERNAL_ERROR` | Errore di configurazione ambiente o errore interno PostgREST |
+| `500` | `CONFIG_ERROR` / `INTERNAL_ERROR` | Errore di configurazione o interno: riprovare più tardi (i dettagli restano nei log) |

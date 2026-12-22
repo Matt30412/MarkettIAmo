@@ -50,8 +50,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Test validazione Edge Function Partner
-        run: node --test supabase/functions/partner-offerte/validazione.test.mjs
+      - name: Test Edge Function Partner
+        run: node --test supabase/functions/partner-offerte/*.test.mjs
 
   admin:
     runs-on: ubuntu-latest
